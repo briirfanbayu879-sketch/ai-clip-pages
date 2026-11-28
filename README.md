@@ -33,3 +33,11 @@ Browser-only AI-CLIP upgrade. Tidak membutuhkan server atau API berbayar.
 - `style.css` — tampilan dan layout.
 - `app.js` — Smart Scan, ranking, adaptive framing, preview, dan export.
 - `.nojekyll` — kompatibilitas GitHub Pages.
+
+## v6 export update
+- Audio export now prefers the source video's native `captureStream()` audio track so creator voice and in-game audio remain together.
+- Web Audio is retained only as a fallback when native audio capture is unavailable.
+- The render loop starts before frame callbacks are scheduled, fixing the callback timing issue that could produce choppy/static output.
+- Output resolution can be selected as 540x960, 720x1280, or 1080x1920.
+- `Buat & Download Klip` now renders the selected moment and automatically downloads the resulting WebM. A manual fallback link remains available if the browser blocks automatic download.
+- Output remains 9:16 and is capped at 120 seconds.
