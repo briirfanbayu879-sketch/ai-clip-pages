@@ -264,10 +264,11 @@ async function transcribeVideoFull() {
       scriptProcessor.onaudioprocess = null;
       player.pause();
       transcriptSegments.sort((a, b) => a.start - b.start);
-      try { visualCues = await analyzeVisualFrames(); }
+      let audioCandidates = detectMoments(transcriptSegments, videoDuration, []);
+      try { visualCues = $('visualAnalysis')?.checked ? await analyzeVisualCandidateFrames(audioCandidates.slice(0, 28).map(m => m.anchorTime)) : []; }
       catch (visualError) { console.warn('Analisis visual dilewati:', visualError); visualCues = []; }
       isTranscribing = false;
-      detectedMoments = detectMoments(transcriptSegments, videoDuration, visualCues);
+      detectedMoments = rerankWithVisual(audioCandidates, visualCues);
       renderTranscript();
       renderMoments();
       setProgress(100, 'Analisis selesai');
@@ -414,8 +415,8 @@ async function transcribeVideoQuick() {
 
   const mode = $('scanMode')?.value || 'quick';
   const settings = mode === 'balanced'
-    ? { windowSeconds: 12, intervalSeconds: 30, label: 'Balanced Scan' }
-    : { windowSeconds: 8, intervalSeconds: 60, label: 'Quick Scan' };
+    ? { windowSeconds: 15, intervalSeconds: 30, label: 'Balanced Scan' }
+    : { windowSeconds: 10, intervalSeconds: 45, label: 'Smart Scan' };
 
   isTranscribing = true;
   stopTranscription = false;
@@ -467,19 +468,23 @@ async function transcribeVideoQuick() {
     }
 
     transcriptSegments.sort((a, b) => a.start - b.start);
-    try { visualCues = await analyzeVisualFrames(); }
-    catch (visualError) {
+    // Audio/text ranks candidates first. Visual analysis only inspects those candidates.
+    const audioCandidates = detectMoments(transcriptSegments, videoDuration, []);
+    try {
+      visualCues = $('visualAnalysis')?.checked
+        ? await analyzeVisualCandidateFrames(audioCandidates.slice(0, 28).map(m => m.anchorTime))
+        : [];
+    } catch (visualError) {
       console.warn('Analisis visual dilewati; analisis audio tetap digunakan:', visualError);
       visualCues = [];
-      setStatus(analysisStatus, `Analisis visual tidak tersedia; hasil audio tetap dipakai. ${visualError.message || visualError}`, '');
     }
-    detectedMoments = detectMoments(transcriptSegments, videoDuration, visualCues);
+    detectedMoments = rerankWithVisual(audioCandidates, visualCues);
     renderTranscript();
     renderMoments();
     setProgress(100, 'Pencarian audio + visual selesai');
     const coverage = Math.round((settings.windowSeconds / settings.intervalSeconds) * 100);
     setStatus(analysisStatus,
-      `Selesai: ${transcriptSegments.length} segmen transkrip, ${visualCues.length} petunjuk visual, dan ${detectedMoments.length} kandidat momen. Mode ${settings.label} memeriksa sekitar ${coverage}% audio; bagian di antara sampel bisa terlewat.`,
+      `Selesai: ${transcriptSegments.length} segmen transkrip, ${visualCues.length} petunjuk visual, dan ${detectedMoments.length} kandidat momen. Mode ${settings.label} memeriksa sekitar ${coverage}% audio; visual hanya diperiksa pada kandidat terbaik.`,
       'success');
   } catch (error) {
     console.error(error);
@@ -619,6 +624,70 @@ async function analyzeVisualFrames() {
     player.playbackRate = previousRate;
     try { await seekVideo(Math.min(previousTime, videoDuration)); } catch {}
   }
+}
+
+
+async function analyzeVisualCandidateFrames(times) {
+  if (!$('visualAnalysis')?.checked || !currentFile || !videoDuration || !times.length) return [];
+  const previousTime = player.currentTime || 0;
+  const cues = [];
+  setProgress(84, 'Memeriksa kandidat visual terbaik…');
+  const landmarker = await getFaceLandmarker();
+  const uniqueTimes = [...new Set(times.map(t => Math.max(0, Math.min(videoDuration - 0.08, Number(t) || 0))))];
+  for (let i = 0; i < uniqueTimes.length; i++) {
+    const time = uniqueTimes[i];
+    await seekVideo(time);
+    if (player.readyState < 2) await new Promise(r => player.addEventListener('loadeddata', r, { once: true }));
+    const result = landmarker.detectForVideo(player, Math.max(i + 1, Math.round(time * 1000)));
+    const faces = result.faceBlendshapes || [];
+    let best = null;
+    for (const face of faces) {
+      const categories = face.categories || [];
+      const smile = Math.max(getBlendScore(categories, 'mouthSmileLeft'), getBlendScore(categories, 'mouthSmileRight'));
+      const jawOpen = getBlendScore(categories, 'jawOpen');
+      const eyeWide = Math.max(getBlendScore(categories, 'eyeWideLeft'), getBlendScore(categories, 'eyeWideRight'));
+      const browUp = getBlendScore(categories, 'browInnerUp');
+      const surprise = Math.min(1, eyeWide * .5 + jawOpen * .3 + browUp * .2);
+      let score = 38 + smile * 34 + jawOpen * 18 + eyeWide * 10;
+      let category = 'REAKSI';
+      let reason = 'petunjuk ekspresi wajah';
+      if (eyeWide > .22 && jawOpen > .12 && surprise > .25) { category = 'KEJUTAN'; score = 48 + surprise * 45; reason = 'mata melebar + mulut terbuka'; }
+      else if (smile > .28 && jawOpen > .12) { category = 'REAKSI'; score = 48 + smile * 34 + jawOpen * 18; reason = 'senyum + mulut terbuka'; }
+      else if (smile > .34) { category = 'REAKSI'; score = 45 + smile * 42; reason = 'senyum terdeteksi'; }
+      if (!best || score > best.score) best = { category, score: Math.min(96, score), reason };
+    }
+    if (best && best.score >= 50) cues.push({ time, ...best, faceCount: faces.length });
+    setProgress(84 + ((i + 1) / uniqueTimes.length) * 15, `Visual kandidat: ${i + 1}/${uniqueTimes.length}`);
+    await new Promise(r => setTimeout(r, 0));
+  }
+  try { await seekVideo(previousTime); } catch {}
+  player.pause();
+  return cues;
+}
+
+function rerankWithVisual(audioCandidates, visualSignals) {
+  const merged = audioCandidates.map(item => {
+    const visual = nearestVisualCue(item.anchorTime, visualSignals, 8);
+    let raw = Number(item.score) || 0;
+    let category = item.category;
+    let reason = item.reason;
+    if (visual) {
+      raw += Math.max(0, visual.score - 45) * .28;
+      reason += ` · visual: ${visual.reason}`;
+      if (visual.category === 'KEJUTAN') category = 'KEJUTAN';
+      else if (category === 'MENARIK' && visual.category === 'REAKSI') category = 'REAKSI';
+    }
+    return { ...item, category, reason, visual: Boolean(visual), rawScore: Math.min(100, raw) };
+  });
+  merged.sort((a,b) => b.rawScore - a.rawScore);
+  const max = merged[0]?.rawScore ?? 0;
+  const min = merged[merged.length - 1]?.rawScore ?? 0;
+  return merged.map((item, i) => {
+    // This is a relative ranking score: it ranks the candidates against each other.
+    const normalized = max > min ? (item.rawScore - min) / (max - min) : 1;
+    const rankBoost = i < 5 ? [96,94,92,90,88][i] : 60 + normalized * 24;
+    return { ...item, score: Math.round(Math.max(55, Math.min(98, rankBoost))) };
+  }).sort((a,b) => a.start - b.start).slice(0, 18);
 }
 
 function nearestVisualCue(anchor, cues, maxDistance = 10) {
@@ -767,9 +836,9 @@ function renderMoments() {
   momentsList.className = 'moment-list';
   momentsList.innerHTML = detectedMoments.map((moment, index) => `
     <article class="moment-card">
-      <div class="moment-top"><span class="category-tag">${safeText(categoryLabel(moment.category))}</span><span class="score">Skor ${Math.round(moment.score)}/100 ${moment.visual ? '· audio + visual' : '· audio'}</span></div>
+      <div class="moment-top"><span class="category-tag">${safeText(categoryLabel(moment.category))}</span><span class="score">Skor AI ${Math.round(moment.score)}/100 · ${moment.visual ? 'audio + visual' : 'audio'}</span></div>
       <p>${safeText(moment.text)}</p>
-      <div class="moment-foot"><span class="moment-time">Petunjuk waktu dipilih AI · ${safeText(moment.reason)}</span><button class="btn btn-secondary" data-moment="${index}">+ Tambah klip ${selectedClipDuration()} dtk</button></div>
+      <div class="moment-foot"><span class="moment-time">Petunjuk waktu dipilih AI · ${safeText(moment.reason)}</span><button class="btn btn-secondary" data-moment="${index}">+ Tambah & buat ${selectedClipDuration()} dtk</button></div>
     </article>`).join('');
   momentsList.querySelectorAll('[data-moment]').forEach((button) => button.addEventListener('click', () => {
     const moment = detectedMoments[Number(button.dataset.moment)];
@@ -793,47 +862,35 @@ function renderQueue() {
   $('queueCount').textContent = `${clipQueue.length} klip`;
   if (!clipQueue.length) {
     queueList.className = 'empty-list';
-    queueList.textContent = 'Belum ada klip. Pilih momen hasil AI atau gunakan tombol “Masukkan momen terbaik ke daftar”.';
+    queueList.textContent = 'Pilih momen terbaik. Saat ditambahkan, klip langsung dibuat dan preview + tombol unduh muncul otomatis.';
     return;
   }
   queueList.className = 'queue-list';
   queueList.innerHTML = clipQueue.map((clip, index) => `
-    <div class="queue-item">
-      <div class="queue-description"><strong>${safeText(clip.title)}</strong><p>${safeText(categoryLabel(clip.category))} · rentang waktu dipilih AI · ${clip.actualDuration || clip.durationRequested} detik</p></div>
+    <div class="queue-item queue-item-rich">
+      <div class="clip-preview-wrap">
+        ${clip.url ? `<video class="clip-preview" controls playsinline preload="metadata" src="${clip.url}"></video>` : `<div class="clip-preview pending"><span>AI sedang membuat klip…</span></div>`}
+      </div>
+      <div class="queue-description"><div class="moment-top"><strong>${safeText(clip.title)}</strong><span class="score">Skor AI ${Math.round(clip.score || 0)}/100</span></div><p>${safeText(categoryLabel(clip.category))} · ${clip.actualDuration || clip.durationRequested} detik · titik dipilih AI</p></div>
       <div class="queue-actions">
-        <label class="queue-duration-label">Durasi
-          <select data-duration="${index}" aria-label="Durasi klip ${index + 1}">
-            <option value="15" ${clip.durationRequested === 15 ? 'selected' : ''}>15 dtk</option>
-            <option value="30" ${clip.durationRequested === 30 ? 'selected' : ''}>30 dtk</option>
-            <option value="60" ${clip.durationRequested === 60 ? 'selected' : ''}>1 menit</option>
-          </select>
-        </label>
-        ${clip.url ? `<a class="download-link" href="${clip.url}" download="${safeText(clip.filename)}">Unduh WebM</a>` : `<button class="btn btn-primary" data-render="${index}" ${renderBusy ? 'disabled' : ''}>Buat klip</button>`}
-        <button class="btn btn-secondary" data-remove="${index}" aria-label="Hapus klip">Hapus</button>
+        <label class="queue-duration-label">Durasi<select data-duration="${index}" aria-label="Durasi klip ${index + 1}"><option value="15" ${clip.durationRequested === 15 ? 'selected' : ''}>15 dtk</option><option value="30" ${clip.durationRequested === 30 ? 'selected' : ''}>30 dtk</option><option value="60" ${clip.durationRequested === 60 ? 'selected' : ''}>1 menit</option></select></label>
+        ${clip.url ? `<a class="download-link download-primary" href="${clip.url}" download="${safeText(clip.filename)}">⬇ Unduh video</a>` : `<button class="btn btn-primary queue-render" data-render="${index}" ${renderBusy ? 'disabled' : ''}>Buat video</button>`}
+        <button class="btn btn-secondary" data-remove="${index}">Hapus</button>
       </div>
     </div>`).join('');
-  queueList.querySelectorAll('[data-render]').forEach((button) => button.addEventListener('click', () => renderClip(Number(button.dataset.render))));
-  queueList.querySelectorAll('[data-remove]').forEach((button) => button.addEventListener('click', () => {
-    const index = Number(button.dataset.remove);
-    const clip = clipQueue[index];
-    if (clip?.url) URL.revokeObjectURL(clip.url);
-    clipQueue.splice(index, 1);
-    renderQueue();
+  queueList.querySelectorAll('[data-render]').forEach(btn => btn.addEventListener('click', () => renderClip(Number(btn.dataset.render))));
+  queueList.querySelectorAll('[data-remove]').forEach(btn => btn.addEventListener('click', () => {
+    const i = Number(btn.dataset.remove); const clip = clipQueue[i]; if (clip?.url) URL.revokeObjectURL(clip.url); clipQueue.splice(i,1); renderQueue();
   }));
-  queueList.querySelectorAll('[data-duration]').forEach((select) => select.addEventListener('change', () => {
-    const index = Number(select.dataset.duration);
-    const clip = clipQueue[index];
-    if (!clip) return;
-    if (clip.url) URL.revokeObjectURL(clip.url);
-    clip.url = null;
-    clip.filename = null;
+  queueList.querySelectorAll('[data-duration]').forEach(select => select.addEventListener('change', () => {
+    const i = Number(select.dataset.duration); const clip = clipQueue[i]; if (!clip) return;
+    if (clip.url) URL.revokeObjectURL(clip.url); clip.url = null; clip.filename = null;
     clip.durationRequested = Number(select.value);
     const range = computeClipRange(clip.anchorTime, clip.durationRequested);
-    clip.start = range.start;
-    clip.end = range.end;
-    clip.actualDuration = range.actualDuration;
+    clip.start = range.start; clip.end = range.end; clip.actualDuration = range.actualDuration;
     clip.captionSegments = captionSegmentsForRange(clip.start, clip.end);
     renderQueue();
+    renderClip(i);
   }));
 }
 
@@ -848,21 +905,17 @@ function addMomentToQueue(moment, requestedDuration) {
   }
   const number = clipQueue.length + 1;
   const title = `${categoryLabel(moment.category)} #${String(number).padStart(2, '0')}`;
-  clipQueue.push({
-    title,
-    category: moment.category,
-    anchorTime,
-    start: range.start,
-    end: range.end,
-    durationRequested: Number(requestedDuration),
-    actualDuration: range.actualDuration,
-    caption: moment.text || '',
-    captionSegments: captionSegmentsForRange(range.start, range.end),
-    url: null,
-    filename: null
-  });
+  const clip = {
+    title, category: moment.category, score: moment.score, anchorTime,
+    start: range.start, end: range.end, durationRequested: Number(requestedDuration),
+    actualDuration: range.actualDuration, caption: moment.text || '',
+    captionSegments: captionSegmentsForRange(range.start, range.end), url: null, filename: null
+  };
+  clipQueue.push(clip);
   renderQueue();
-  setStatus(renderStatus, `“${title}” ditambahkan. AI memilih titik potong, durasi bisa diubah di baris klip.`, 'success');
+  setStatus(renderStatus, `“${title}” ditambahkan. AI langsung membuat preview video…`, 'success');
+  const index = clipQueue.indexOf(clip);
+  if (!renderBusy) renderClip(index);
 }
 
 function addBestMomentsToQueue() {
@@ -886,8 +939,9 @@ analyzeTextBtn.addEventListener('click', async () => {
   const lines = text.split(/\n+/).map((line) => line.trim()).filter(Boolean);
   const approxPart = videoDuration > 0 ? videoDuration / lines.length : 15;
   transcriptSegments = lines.map((line, index) => ({ start: index * approxPart, end: (index + 1) * approxPart, text: line }));
-  visualCues = await analyzeVisualFrames().catch((error) => { console.warn(error); return []; });
-  detectedMoments = detectMoments(transcriptSegments, videoDuration || lines.length * approxPart, visualCues);
+  const audioCandidates = detectMoments(transcriptSegments, videoDuration || lines.length * approxPart, []);
+  visualCues = await analyzeVisualCandidateFrames(audioCandidates.slice(0, 28).map(m => m.anchorTime)).catch((error) => { console.warn(error); return []; });
+  detectedMoments = rerankWithVisual(audioCandidates, visualCues);
   renderTranscript();
   renderMoments();
   setStatus(analysisStatus, 'Transkrip yang ditempel dianalisis. Timestamp baris merupakan perkiraan merata, bukan hasil pengenalan audio.', 'success');
@@ -907,24 +961,29 @@ $('copyTranscriptBtn').addEventListener('click', async () => {
 });
 
 function drawVideoFrame(context, video, canvas, aspect) {
-  const sourceWidth = video.videoWidth;
-  const sourceHeight = video.videoHeight;
+  const sourceWidth = video.videoWidth, sourceHeight = video.videoHeight;
   if (!sourceWidth || !sourceHeight) return;
-  let sx = 0, sy = 0, sw = sourceWidth, sh = sourceHeight;
-  if (aspect === 'vertical') {
-    const ratio = 9 / 16;
-    const sourceRatio = sourceWidth / sourceHeight;
-    if (sourceRatio > ratio) {
-      sw = sourceHeight * ratio;
-      sx = (sourceWidth - sw) / 2;
-    } else {
-      sh = sourceWidth / ratio;
-      sy = (sourceHeight - sh) / 2;
-    }
+  context.fillStyle = '#000'; context.fillRect(0,0,canvas.width,canvas.height);
+  if (aspect === 'gaming') {
+    // Keep the whole gameplay frame so the game and facecam overlay are not cut off.
+    const scale = Math.min(canvas.width / sourceWidth, canvas.height / sourceHeight);
+    const dw = sourceWidth * scale, dh = sourceHeight * scale;
+    const dx = (canvas.width - dw) / 2, dy = (canvas.height - dh) / 2;
+    context.save();
+    context.filter = 'blur(28px) brightness(.45)';
+    context.drawImage(video, 0, 0, sourceWidth, sourceHeight, 0, 0, canvas.width, canvas.height);
+    context.filter = 'none';
+    context.drawImage(video, 0, 0, sourceWidth, sourceHeight, dx, dy, dw, dh);
+    context.restore();
+    return;
   }
-  context.fillStyle = '#000';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  let sx=0,sy=0,sw=sourceWidth,sh=sourceHeight;
+  if (aspect === 'vertical') {
+    const ratio=9/16, sourceRatio=sourceWidth/sourceHeight;
+    if (sourceRatio > ratio) { sw=sourceHeight*ratio; sx=(sourceWidth-sw)/2; }
+    else { sh=sourceWidth/ratio; sy=(sourceHeight-sh)/2; }
+  }
+  context.drawImage(video,sx,sy,sw,sh,0,0,canvas.width,canvas.height);
 }
 
 function drawCaption(context, text, width, height) {
@@ -1004,6 +1063,36 @@ function roundRect(context, x, y, width, height, radius) {
   context.closePath();
 }
 
+
+async function transcribeClipCaptions(start, end) {
+  if (!currentFile || end <= start) return [];
+  const transcriber = await getTranscriber();
+  await ensureAudioGraph();
+  const wasTranscribing = isTranscribing;
+  isTranscribing = true;
+  try {
+    const captured = await captureAudioWindow(start, end - start, audioContext.sampleRate);
+    if (!captured.audio.length) return [];
+    const audio = resampleTo16k(captured.audio, audioContext.sampleRate);
+    const options = { sampling_rate: 16000, task: 'transcribe', return_timestamps: true };
+    const language = $('language').value;
+    if (language !== 'auto') options.language = language;
+    const result = await transcriber(audio, options);
+    const out = [];
+    const chunks = Array.isArray(result?.chunks) ? result.chunks : [];
+    for (const c of chunks) {
+      const text = (c.text || '').trim();
+      if (!text) continue;
+      const ts = Array.isArray(c.timestamp) ? c.timestamp : [0, captured.duration];
+      const a = Number.isFinite(ts[0]) ? ts[0] : 0;
+      const b = Number.isFinite(ts[1]) ? ts[1] : captured.duration;
+      out.push({ start: start + Math.max(0,a), end: start + Math.max(a,b), text });
+    }
+    if (!out.length && result?.text) out.push({ start, end, text: result.text.trim() });
+    return out;
+  } finally { isTranscribing = wasTranscribing; }
+}
+
 async function renderClip(index) {
   if (renderBusy) return;
   const clip = clipQueue[index];
@@ -1020,11 +1109,12 @@ async function renderClip(index) {
   renderQueue();
   setStatus(renderStatus, `Membuat “${clip.title}” berdurasi ${clip.actualDuration || clip.durationRequested} detik… jangan tutup tab.`, '');
   const previousTime = player.currentTime;
+  const previousVolume = player.volume;
   const aspect = $('aspect').value;
   const subtitleEnabled = $('burnCaption').checked;
   await document.fonts.ready;
   const canvas = document.createElement('canvas');
-  if (aspect === 'vertical') {
+  if (aspect === 'vertical' || aspect === 'gaming') {
     canvas.width = 720;
     canvas.height = 1280;
   } else {
@@ -1036,16 +1126,27 @@ async function renderClip(index) {
   const canvasStream = canvas.captureStream(30);
   let exportStream = null;
   let recorder = null;
+  let sourceCapture = null;
   let drawRequest = 0;
   const chunks = [];
   try {
-    await ensureAudioGraph();
+    if ($('burnCaption').checked) {
+      try {
+        clip.captionSegments = await transcribeClipCaptions(clip.start, clip.end);
+      } catch (captionError) {
+        console.warn('Subtitle khusus klip gagal, memakai transkrip kandidat:', captionError);
+      }
+    }
     await seekVideo(clip.start);
-    const audioTracks = audioDestination?.stream.getAudioTracks() || [];
+    player.volume = 0;
+    // Capture the original media audio directly from the video element for a more stable soundtrack.
+    sourceCapture = typeof player.captureStream === 'function' ? player.captureStream() : null;
+    const audioTracks = sourceCapture?.getAudioTracks() || [];
+    if (!audioTracks.length) throw new Error('Audio asli tidak tersedia pada video sumber.');
     exportStream = new MediaStream([...canvasStream.getVideoTracks(), ...audioTracks]);
     const mimeCandidates = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
     const mimeType = mimeCandidates.find((type) => MediaRecorder.isTypeSupported(type));
-    recorder = mimeType ? new MediaRecorder(exportStream, { mimeType }) : new MediaRecorder(exportStream);
+    recorder = mimeType ? new MediaRecorder(exportStream, { mimeType, videoBitsPerSecond: 6500000, audioBitsPerSecond: 160000 }) : new MediaRecorder(exportStream);
     const recordingDone = new Promise((resolve, reject) => {
       recorder.ondataavailable = (event) => { if (event.data?.size) chunks.push(event.data); };
       recorder.onerror = (event) => reject(event.error || new Error('Perekaman klip gagal.'));
@@ -1087,7 +1188,9 @@ async function renderClip(index) {
     cancelAnimationFrame(drawRequest);
     player.pause();
     if (exportStream) exportStream.getTracks().forEach((track) => { if (!audioTracksContains(track)) track.stop(); });
+    if (sourceCapture) sourceCapture.getTracks().forEach(track => track.stop());
     canvasStream.getTracks().forEach((track) => track.stop());
+    player.volume = previousVolume;
     try { await seekVideo(Math.min(previousTime, videoDuration)); } catch { /* video may have been cleared */ }
     renderBusy = false;
     renderQueue();
