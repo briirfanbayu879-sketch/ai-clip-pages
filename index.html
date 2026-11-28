@@ -98,10 +98,22 @@
             <div class="format-box"><b>9:16 Vertical</b><span>Siap untuk Reels, TikTok, Shorts</span></div>
 
             <div class="selected-info" id="selectedInfo">Belum ada momen dipilih.</div>
+            <label>Jenis momen yang dicari</label>
+            <div class="moment-filters" id="momentFilters">
+              <button class="active" data-filter="all">Semua</button>
+              <button data-filter="jumpscare">😱 Jumpscare</button>
+              <button data-filter="surprise">😲 Terkejut</button>
+              <button data-filter="angry">😡 Marah</button>
+              <button data-filter="funny">😂 Lucu</button>
+              <button data-filter="panic">😨 Panik</button>
+              <button data-filter="chase">🏃 Dikejar</button>
+              <button data-filter="death">💀 Mati/Gagal</button>
+            </div>
 
             <button class="primary full" id="makeClipBtn" disabled>✂ Buat & Rekam Klip</button>
             <div class="export-status" id="exportStatus"></div>
-            <a class="download hidden" id="downloadBtn">↓ Download Klip</a>
+            <a class="download disabled" id="downloadBtn" aria-disabled="true">↓ Download Klip</a>
+            <div class="download-note" id="downloadNote">Buat klip terlebih dahulu. Tombol download akan aktif setelah export selesai.</div>
           </div>
         </div>
       </section>
