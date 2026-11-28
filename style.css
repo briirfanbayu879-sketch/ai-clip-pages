@@ -26,3 +26,8 @@ button{cursor:pointer}
 .reason{font-size:11px!important;border-left:2px solid #344158;padding-left:10px}
 
 .moment-filters{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 14px}.moment-filters button{border:1px solid #d8dce5;background:#fff;border-radius:999px;padding:8px 12px;cursor:pointer;font-size:12px}.moment-filters button.active{background:#111827;color:#fff;border-color:#111827}.download.disabled{opacity:.45;pointer-events:none;cursor:not-allowed}.download-note{font-size:12px;color:#777;margin-top:7px}.moment-card .moment-body h3{margin-bottom:5px}.tag{display:inline-block}
+.top-video{aspect-ratio:9/16;max-height:620px;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#05070b}
+.top-video canvas{width:100%;height:100%;display:block;object-fit:contain;cursor:pointer}
+.render-badge{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.72);border:1px solid rgba(255,255,255,.15);padding:6px 9px;border-radius:8px;font-size:10px;font-weight:900;letter-spacing:.06em}
+.preview-box{aspect-ratio:9/16;min-height:0;max-height:720px}
+.preview-box canvas{width:100%;height:100%;display:block;object-fit:contain;background:#05070b;cursor:pointer}

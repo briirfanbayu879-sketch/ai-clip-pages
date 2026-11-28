@@ -70,7 +70,6 @@ function loadVideo(file){
   const v=document.createElement('video');v.preload='metadata';v.src=sourceURL;v.onloadedmetadata=()=>{$('#durationLabel').textContent=fmt(v.duration);$('#resolutionLabel').textContent=`${v.videoWidth}×${v.videoHeight}`;previewVideo.src=sourceURL;previewVideo.load()};
   $('#resultsSection').classList.add('hidden');state.moments=[];state.allMoments=[];selectedMoment=null;activeFilter='all';document.querySelectorAll('#momentFilters button').forEach(b=>b.classList.toggle('active',b.dataset.filter==='all')); $('#makeClipBtn').disabled=true;$('#downloadBtn').classList.add('hidden');$('#captionCard').innerHTML='<div class="caption-empty">Jalankan Smart Scan untuk menemukan momen.</div>';$('#scanTitle').textContent='Siap mencari momen';$('#scanMessage').textContent='Klik mulai untuk memindai video.';updateProgress(0,'Klik mulai untuk memindai video.');toast('Video siap dianalisis.');window.scrollTo({top:workspace.offsetTop-80,behavior:'smooth'});
 }
-$('#durationChoices').onclick=e=>{const b=e.target.closest('button[data-duration]');if(!b)return;clipDuration=Number(b.dataset.duration);document.querySelectorAll('#durationChoices button').forEach(x=>x.classList.remove('active'));b.classList.add('active');if(selectedMoment)selectMoment({...selectedMoment,duration:Math.min(clipDuration,selectedMoment.sourceDuration||clipDuration)})};
 
 function seek(v,t){return new Promise((resolve,reject)=>{const done=()=>{cleanup();resolve()};const err=()=>{cleanup();reject(v.error||new Error('Seek gagal'))};const cleanup=()=>{v.removeEventListener('seeked',done);v.removeEventListener('error',err)};v.addEventListener('seeked',done,{once:true});v.addEventListener('error',err,{once:true});v.currentTime=clamp(t,0,Math.max(0,v.duration-.05))})}
 function getVideoInfo(url){return new Promise((resolve,reject)=>{const v=document.createElement('video');v.preload='metadata';v.muted=true;v.src=url;v.onloadedmetadata=()=>resolve(v);v.onerror=reject})}
@@ -112,11 +111,43 @@ function detectCandidates(samples,duration){
   out.sort((a,b)=>b.score-a.score);return out;
 }
 
-function makeWindow(c,duration){
-  const half=clipDuration/2;let start=clamp(c.time-half,0,Math.max(0,duration-clipDuration));
-  // Pull the window slightly backward when a build-up is visible.
-  if(c.signals?.build>.45)start=clamp(start-clipDuration*.12,0,Math.max(0,duration-clipDuration));
-  return {start,duration:Math.min(clipDuration,duration),sourceDuration:Math.min(clipDuration,duration)};
+function makeWindow(c,samples,duration){
+  // AI menentukan durasi dari kepadatan sinyal di sekitar event.
+  // Minimum 8 detik, maksimum 120 detik. Tidak dipaksa 15/30/60 detik.
+  const idx=Math.max(0,samples.findIndex(x=>Math.abs(x.time-c.time)<0.001));
+  const localSignal=x=>clamp(x.audio*.42+x.motion*.22+x.brightness*.03+x.flash*.08,0,1);
+  const interesting=x=>localSignal(x)>.24;
+  let left=idx, right=idx;
+  while(left>0 && (idx-left)<Math.ceil(120/Math.max(1,samples[1]?.time-samples[0]?.time))){
+    const x=samples[left-1];
+    if(interesting(x)) left--;
+    else if((idx-left)<2) left--;
+    else break;
+  }
+  while(right<samples.length-1 && (right-idx)<Math.ceil(120/Math.max(1,samples[1]?.time-samples[0]?.time))){
+    const x=samples[right+1];
+    if(interesting(x)) right++;
+    else if((right-idx)<2) right++;
+    else break;
+  }
+  let start=Math.max(0,samples[left].time-1.5);
+  let end=Math.min(duration,samples[right].time+Math.max(3,Math.min(8,(samples[right]?.audio||0)*6)));
+  let len=end-start;
+  if(len<8){const pad=(8-len)/2;start=Math.max(0,start-pad);end=Math.min(duration,end+pad);len=end-start;}
+  if(len>120){
+    const center=clamp(c.time,start,end);start=Math.max(0,center-60);end=Math.min(duration,start+120);start=Math.max(0,end-120);len=end-start;
+  }
+  return {start,duration:len,sourceDuration:len,autoDuration:true};
+}
+function chooseAdaptiveWindow(c,samples,duration){
+  const w=makeWindow(c,samples,duration);
+  // Sedikit prefer build-up sebelum event utama.
+  const targetStart=Math.max(0,c.time-Math.min(18,w.duration*.45));
+  if(targetStart<w.start && c.signals?.build>.38){
+    const end=w.start+w.duration;
+    w.start=targetStart;w.duration=Math.min(120,end-targetStart);w.sourceDuration=w.duration;
+  }
+  return w;
 }
 
 async function scanVideo(){
@@ -138,8 +169,8 @@ async function scanVideo(){
     if(ac)try{await ac.close()}catch{}
     updateProgress(84,'Ranking kandidat terbaik...');await wait(20);
     let candidates=detectCandidates(samples,duration);
-    const picked=[];const minGap=Math.max(18,clipDuration*.7);
-    for(const c of candidates){if(picked.every(x=>Math.abs(x.time-c.time)>minGap)){const w=makeWindow(c,duration);const cat=classifyMoment(c);picked.push({...c,...w,category:cat,title:cat,categoryKey:categoryKey(cat)});if(picked.length>=8)break}}
+    const picked=[];const minGap=24;
+    for(const c of candidates){if(picked.every(x=>Math.abs(x.time-c.time)>minGap)){const w=chooseAdaptiveWindow(c,samples,duration);const cat=classifyMoment(c);picked.push({...c,...w,category:cat,title:cat,categoryKey:categoryKey(cat)});if(picked.length>=8)break}}
     picked.sort((a,b)=>b.score-a.score);state.allMoments=picked;state.moments=picked;updateProgress(92,'Membuat penjelasan momen...');
     state.moments.forEach((m,i)=>m.title=`${m.category} #${i+1}`);
     updateProgress(100,'Analisis selesai. Momen terbaik siap ditampilkan.');await wait(150);renderResults();
@@ -154,15 +185,39 @@ function renderResults(){
   $('#resultCount').textContent=`${m.length} momen`;
   $('#resultSummary').textContent=m.length?`Menampilkan kandidat ${activeFilter==='all'?'semua jenis':activeFilter}. Skor menggabungkan audio, visual, build-up, kejutan, reaksi, dan penalti bagian monoton.`:'Tidak ada kandidat kuat untuk jenis momen ini.';
   if(!m.length){$('#topResult').innerHTML='<div class="caption-empty" style="padding:30px">Belum menemukan kandidat yang cukup kuat.</div>';return}
-  const top=m[0];$('#topResult').innerHTML=`<div class="top-inner"><div class="top-video"><video id="topVideo" controls muted playsinline></video></div><div class="top-info"><div class="score">${top.score}<small>/100</small></div><span class="tag">${escapeHTML(top.category)}</span><h3>${escapeHTML(top.title)}</h3><p>${escapeHTML(captionFor(top))}</p><p><b>${fmt(top.start)} → ${fmt(top.start+top.duration)}</b></p><p class="reason"><b>Kenapa dipilih:</b> ${reasonFor(top)}</p><div class="mini-actions"><button class="primary" data-select-top>▶ Preview & Pilih</button><button class="secondary" data-top-clip>✂ Buat Klip</button></div></div></div>`;
-  const topV=$('#topVideo');topV.src=sourceURL;topV.onloadedmetadata=()=>{topV.currentTime=top.start}; $('[data-select-top]').onclick=()=>selectMoment(top);$('[data-top-clip]').onclick=()=>{selectMoment(top);makeClip()};
+  const top=m[0];$('#topResult').innerHTML=`<div class="top-inner"><div class="top-video"><canvas id="topCanvas" width="540" height="960"></canvas><div class="render-badge">9:16 · AI CUT</div></div><div class="top-info"><div class="score">${top.score}<small>/100</small></div><span class="tag">${escapeHTML(top.category)}</span><h3>${escapeHTML(top.title)}</h3><p>${escapeHTML(captionFor(top))}</p><p><b>${fmt(top.start)} → ${fmt(top.start+top.duration)}</b> · <b>${Math.round(top.duration)} detik</b></p><p class="reason"><b>Kenapa dipilih:</b> ${reasonFor(top)}</p><div class="mini-actions"><button class="primary" data-select-top>▶ Preview & Pilih</button><button class="secondary" data-top-clip>✂ Buat Klip</button></div></div></div>`;
+  startRenderedMomentPreview(top,'topCanvas'); $('[data-select-top]').onclick=()=>selectMoment(top);$('[data-top-clip]').onclick=()=>{selectMoment(top);makeClip()};
   $('#momentGrid').innerHTML=m.slice(1).map((x,i)=>`<article class="moment-card"><div class="thumb"><video muted playsinline preload="metadata" src="${sourceURL}#t=${x.start},${x.start+Math.min(x.duration,4)}"></video><div class="rating">⭐ ${x.score}</div></div><div class="moment-body"><h3>${escapeHTML(x.title)}</h3><p>${fmt(x.start)} · ${escapeHTML(x.category)}</p><div class="moment-actions"><button class="small-btn" data-i="${i}">▶ Preview</button><button class="small-btn" data-clip="${i}">✂ Buat Klip</button></div></div></article>`).join('');
   $('#momentGrid').querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>selectMoment(m[+b.dataset.i+1]));$('#momentGrid').querySelectorAll('[data-clip]').forEach(b=>b.onclick=()=>{selectMoment(m[+b.dataset.clip+1]);makeClip()});selectMoment(top);
 }
 function reasonFor(m){const s=m.signals||{};const parts=[];if(s.audioJump>.18)parts.push('lonjakan audio');if(s.event>.42)parts.push('indikasi kejadian mendadak');if(s.motion>.35)parts.push('aktivitas visual tinggi');if(s.reaction>.5)parts.push('reaksi/intensitas tinggi');if(s.visualJump>.15)parts.push('perubahan visual');if(s.build>.4)parts.push('ada build-up sebelum kejadian');return parts.length?parts.join(', ')+'.':'kombinasi sinyal visual dan audio paling kuat di sekitar timestamp ini.'}
-function selectMoment(m){selectedMoment={...m,duration:Math.min(clipDuration,m.sourceDuration||m.duration)};previewVideo.src=sourceURL;previewVideo.load();previewVideo.onloadedmetadata=()=>{previewVideo.currentTime=selectedMoment.start};$('#previewOverlay').textContent=`${selectedMoment.title} · ⭐ ${selectedMoment.score}/100 · ${fmt(selectedMoment.start)}`;$('#selectedInfo').innerHTML=`<b>${escapeHTML(selectedMoment.title)}</b><br>⭐ ${selectedMoment.score}/100 · ${escapeHTML(selectedMoment.category)}<br>${fmt(selectedMoment.start)} → ${fmt(selectedMoment.start+selectedMoment.duration)}<br><small>${escapeHTML(reasonFor(selectedMoment))}</small>`;$('#makeClipBtn').disabled=false;$('#captionCard').innerHTML=`<div class="caption-title">${escapeHTML(selectedMoment.title)} · ⭐ ${selectedMoment.score}/100</div><div class="caption-text">${escapeHTML(captionFor(selectedMoment))}</div><div class="hashtags">${hashtags(selectedMoment)}</div>`;previewVideo.play().catch(()=>{})}
+function selectMoment(m){selectedMoment={...m,duration:m.sourceDuration||m.duration};$('#previewOverlay').textContent=`${selectedMoment.title} · ⭐ ${selectedMoment.score}/100 · ${fmt(selectedMoment.start)} · ${Math.round(selectedMoment.duration)} detik · 9:16`;$('#selectedInfo').innerHTML=`<b>${escapeHTML(selectedMoment.title)}</b><br>⭐ ${selectedMoment.score}/100 · ${escapeHTML(selectedMoment.category)}<br>${fmt(selectedMoment.start)} → ${fmt(selectedMoment.start+selectedMoment.duration)} · <b>${Math.round(selectedMoment.duration)} detik</b><br><small>${escapeHTML(reasonFor(selectedMoment))}</small>`;$('#makeClipBtn').disabled=false;$('#captionCard').innerHTML=`<div class="caption-title">${escapeHTML(selectedMoment.title)} · ⭐ ${selectedMoment.score}/100</div><div class="caption-text">${escapeHTML(captionFor(selectedMoment))}</div><div class="hashtags">${hashtags(selectedMoment)}</div>`;renderStudioPreview(selectedMoment)}
 document.querySelectorAll('#momentFilters button').forEach(btn=>btn.onclick=()=>{activeFilter=btn.dataset.filter;document.querySelectorAll('#momentFilters button').forEach(b=>b.classList.toggle('active',b===btn));if(state.allMoments.length)renderResults()});
 $('#scanBtn').onclick=scanVideo;
+
+let previewRAF=null, previewVideoEl=null, previewPlaying=false;
+function stopRenderedPreview(){if(previewRAF)cancelAnimationFrame(previewRAF);previewRAF=null;previewPlaying=false;if(previewVideoEl){previewVideoEl.pause();previewVideoEl.src='';previewVideoEl=null;}}
+function drawFrameToCanvas(ctx,v,canvas){drawVertical(ctx,v,canvas.width,canvas.height);}
+async function startRenderedMomentPreview(m,canvasId){
+  const canvas=document.getElementById(canvasId);if(!canvas)return;
+  const ctx=canvas.getContext('2d');const v=document.createElement('video');v.src=sourceURL;v.muted=true;v.playsInline=true;v.preload='auto';
+  await new Promise((res,rej)=>{v.onloadedmetadata=res;v.onerror=rej});
+  try{facecamRegion=await detectFacecamRegion(v)}catch(e){facecamRegion=null}
+  try{await seek(v,m.start)}catch{}
+  previewVideoEl=v;previewPlaying=true;
+  const end=Math.min(v.duration,m.start+m.duration);
+  const loop=()=>{if(!previewPlaying)return;drawFrameToCanvas(ctx,v,canvas);if(v.currentTime>=end-.05){v.currentTime=m.start;}previewRAF=requestAnimationFrame(loop)};
+  loop();
+  canvas.onclick=()=>{if(!previewPlaying)return; if(v.paused)v.play();else v.pause()};
+  await v.play().catch(()=>{});
+}
+function renderStudioPreview(m){
+  stopRenderedPreview();
+  const box=document.querySelector('.preview-box');
+  box.innerHTML='<canvas id="studioCanvas" width="540" height="960" aria-label="Preview klip 9:16"></canvas><div class="preview-overlay" id="previewOverlay"></div>';
+  $('#previewOverlay').textContent=`${m.title} · ⭐ ${m.score}/100 · ${fmt(m.start)} · ${Math.round(m.duration)} detik · 9:16`;
+  startRenderedMomentPreview(m,'studioCanvas');
+}
 
 let facecamRegion=null;
 function skinScore(ctx,x,y,w,h){const d=ctx.getImageData(x,y,w,h).data;let hit=0,total=d.length/4;for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2];const skin=r>80&&g>35&&b>20&&r>g*1.15&&g>b*1.05&&(r-g)>15; if(skin)hit++;}return hit/total}
@@ -174,9 +229,37 @@ async function detectFacecamRegion(v){
   return best&&best.score>.045?best:null;
 }
 function drawVertical(ctx,v,w,h){
-  ctx.fillStyle='#000';ctx.fillRect(0,0,w,h);const vw=v.videoWidth||16,vh=v.videoHeight||9;const ratio=Math.min((w-36)/vw,(h-72)/vh);const dw=vw*ratio,dh=vh*ratio;const x=(w-dw)/2,y=36+(h-72-dh)/2;ctx.drawImage(v,x,y,dw,dh);
-  if(facecamRegion){const cw=Math.round(w*.36),ch=Math.round(cw*.56),pad=16;const sx=facecamRegion.x*vw,sy=facecamRegion.y*vh,sw=facecamRegion.w*vw,sh=facecamRegion.h*vh;ctx.fillStyle='rgba(0,0,0,.9)';ctx.fillRect(w-cw-pad,h-ch-pad,cw+4,ch+4);ctx.drawImage(v,sx,sy,sw,sh,w-cw-pad,h-ch-pad,cw,ch);}
+  ctx.fillStyle='#05070b';ctx.fillRect(0,0,w,h);
+  const vw=v.videoWidth||16,vh=v.videoHeight||9;
+  const topH=Math.round(h*.70),bottomH=h-topH;
+  const topPad=8,sidePad=8;
+  // Gameplay dibuat memenuhi bagian atas 9:16. Jika facecam terdeteksi di sudut bawah sumber,
+  // bagian tersebut dikeluarkan dari crop gameplay agar tidak muncul dua kali.
+  let gx=0,gy=0,gw=vw,gh=vh;
+  if(facecamRegion && facecamRegion.y>.45){
+    const cropBottom=Math.min(vh,facecamRegion.y*vh+facecamRegion.h*vh*.15);
+    gh=Math.max(vh*.55,cropBottom); // sisakan gameplay, kurangi area facecam bawah
+  }
+  const scale=Math.max((w-sidePad*2)/gw,(topH-topPad*2)/gh);
+  const dw=gw*scale,dh=gh*scale;
+  const sx=(dw>w-sidePad*2)?(dw-(w-sidePad*2))/2/scale:0;
+  const sy=0;
+  ctx.drawImage(v,gx+sx,gy+sy,gw-(sx*2),gh,sidePad,topPad,w-sidePad*2,topH-topPad*2);
+
+  if(facecamRegion){
+    const fx=facecamRegion.x*vw,fy=facecamRegion.y*vh,fw=facecamRegion.w*vw,fh=facecamRegion.h*vh;
+    const targetW=w-sidePad*2,targetH=bottomH-12;
+    const scaleF=Math.max(targetW/fw,targetH/fh);const sw=targetW/scaleF,sh=targetH/scaleF;
+    const centerX=fx+fw/2,centerY=fy+fh/2;
+    const cropX=clamp(centerX-sw/2,0,vw-sw),cropY=clamp(centerY-sh/2,0,vh-sh);
+    ctx.drawImage(v,cropX,cropY,sw,sh,sidePad,topH+6,targetW,targetH);
+  }else{
+    // Fallback jika facecam tidak terdeteksi: tampilkan source penuh pada area bawah, tanpa klaim facecam.
+    const scaleF=Math.max((w-sidePad*2)/vw,(bottomH-12)/vh);const dwF=vw*scaleF,dhF=vh*scaleF;
+    ctx.drawImage(v,(dwF-(w-sidePad*2))/2/scaleF,Math.max(0,(dhF-(bottomH-12))/2/scaleF),vw,Math.min(vh,(bottomH-12)/scaleF),sidePad,topH+6,w-sidePad*2,bottomH-12);
+  }
 }
+
 async function makeClip(){
   if(!selectedMoment||!sourceURL)return;$('#makeClipBtn').disabled=true;$('#exportStatus').textContent='Menyiapkan klip...';if(generatedURL)URL.revokeObjectURL(generatedURL);
   try{
@@ -185,7 +268,7 @@ async function makeClip(){
     const canvas=document.createElement('canvas');canvas.width=540;canvas.height=960;const ctx=canvas.getContext('2d');const stream=canvas.captureStream(30);let ac=null;
     try{ac=new AudioContext();const src=ac.createMediaElementSource(v),dest=ac.createMediaStreamDestination();src.connect(dest);src.connect(ac.destination);dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));if(ac.state==='suspended')await ac.resume()}catch(e){console.warn('Audio capture unavailable',e)}
     const mime=MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')?'video/webm;codecs=vp9,opus':'video/webm';const rec=new MediaRecorder(stream,{mimeType:mime});const chunks=[];rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
-    const start=clamp(selectedMoment.start,0,Math.max(0,v.duration-.05)),end=Math.min(v.duration,start+clipDuration);await seek(v,start);v.muted=false;v.play();let recording=true,raf;
+    const start=clamp(selectedMoment.start,0,Math.max(0,v.duration-.05)),end=Math.min(v.duration,start+(selectedMoment.duration||selectedMoment.sourceDuration||30));await seek(v,start);v.muted=false;v.play();let recording=true,raf;
     const draw=()=>{if(!recording)return;drawVertical(ctx,v,canvas.width,canvas.height);raf=requestAnimationFrame(draw)};rec.start(250);draw();
     const total=Math.max(.1,end-start);while(v.currentTime<end-.05){const p=clamp((v.currentTime-start)/total,0,1);$('#exportStatus').textContent=`Membuat 9:16 + audio... ${Math.round(p*100)}%`;await wait(100)}
     recording=false;cancelAnimationFrame(raf);v.pause();rec.stop();await new Promise(r=>rec.onstop=r);if(ac)try{await ac.close()}catch{}
