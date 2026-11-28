@@ -44,3 +44,8 @@ button{cursor:pointer}
 .card-hashtags{margin-top:7px;color:#9fafff;font-size:11px;line-height:1.5;word-break:break-word}
 .download-card{color:#8af0b7!important;border-color:#275b42!important}
 @media(max-width:900px){.rendered-thumb{max-height:620px}}
+/* v8: preview hasil momen benar-benar berupa video element yang menerima stream canvas+audio */
+.moment-canvas,.card-preview-player{width:100%;height:100%;display:block;object-fit:cover;background:#05070b}
+.card-preview-player{aspect-ratio:9/16}
+.studio-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.68);color:#fff;border-radius:999px;padding:14px 20px;font-weight:800;cursor:pointer;backdrop-filter:blur(6px)}
+.studio-play:hover{background:rgba(99,70,220,.9)}
