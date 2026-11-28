@@ -202,74 +202,57 @@ function setupCardPreview(m,index){
   const canvas=card.querySelector('.moment-canvas');
   const ctx=canvas.getContext('2d',{alpha:false,desynchronized:true});
   const v=document.createElement('video');
-  v.src=sourceURL; v.muted=true; v.playsInline=true; v.preload='metadata';
-  cardPlayers.set(index,{v,canvas,ctx,playing:false,timer:null,raf:null,m,ready:false,stream:null,player:null,ac:null,audioDest:null});
+  v.src=sourceURL; v.muted=false; v.volume=1; v.playsInline=true; v.preload='metadata';
+  const p={v,canvas,ctx,playing:false,raf:null,m,ready:false};
+  cardPlayers.set(index,p);
   v.addEventListener('loadedmetadata',async()=>{
-    const p=cardPlayers.get(index); if(!p)return;
     p.ready=true;
     try{await seek(v,m.start);drawVertical(ctx,v,canvas.width,canvas.height)}catch{}
   },{once:true});
-}
-
-async function ensureCardPlayerStream(p){
-  if(p.player)return;
-  const {v,canvas}=p;
-  try{facecamRegion=await detectFacecamRegion(v)}catch{facecamRegion=null}
-  const videoStream=canvas.captureStream(30);
-  let audioDest=null,ac=null;
-  try{
-    ac=new (window.AudioContext||window.webkitAudioContext)();
-    const src=ac.createMediaElementSource(v);
-    audioDest=ac.createMediaStreamDestination();
-    src.connect(audioDest);
-    if(ac.state==='suspended')await ac.resume();
-    audioDest.stream.getAudioTracks().forEach(t=>videoStream.addTrack(t));
-  }catch(err){console.warn('Preview audio unavailable',err)}
-  const player=document.createElement('video');
-  player.playsInline=true; player.controls=false; player.autoplay=false; player.muted=false;
-  player.className='card-preview-player';
-  player.srcObject=videoStream;
-  const thumb=canvas.parentElement;
-  thumb.replaceChildren(player);
-  p.player=player;p.stream=videoStream;p.ac=ac;p.audioDest=audioDest;
 }
 
 async function toggleCardPreview(index){
   const p=cardPlayers.get(index); if(!p)return;
   if(p.playing){stopCardPreview(index);return;}
   try{
-    if(p.ac && p.ac.state==='suspended') await p.ac.resume();
-    if(!p.ready)await new Promise(r=>{const done=()=>{p.ready=true;r()};p.v.readyState>=1?done():p.v.addEventListener('loadedmetadata',done,{once:true})});
-    await ensureCardPlayerStream(p);
+    if(!p.ready){
+      await new Promise((resolve,reject)=>{
+        if(p.v.readyState>=1)return resolve();
+        const ok=()=>{cleanup();resolve()}; const bad=e=>{cleanup();reject(e)};
+        const cleanup=()=>{p.v.removeEventListener('loadedmetadata',ok);p.v.removeEventListener('error',bad)};
+        p.v.addEventListener('loadedmetadata',ok,{once:true});p.v.addEventListener('error',bad,{once:true});
+      });
+      p.ready=true;
+    }
+    await seek(p.v,p.m.start);
+    p.v.currentTime=p.m.start;
+    p.v.muted=false;p.v.volume=1;
+    await p.v.play();
     p.playing=true;
     const end=Math.min(p.v.duration,p.m.start+p.m.duration);
-    await seek(p.v,p.m.start);
-    p.v.muted=true;
-    await p.v.play();
-    if(p.player)await p.player.play();
     const draw=()=>{
       if(!p.playing)return;
       drawVertical(p.ctx,p.v,p.canvas.width,p.canvas.height);
-      if(p.v.currentTime>=end-.05){stopCardPreview(index);return;}
+      if(p.v.currentTime>=end-.04){stopCardPreview(index);return;}
       p.raf=requestAnimationFrame(draw);
     };
     draw();
     const btn=document.querySelector(`[data-play-card="${index}"]`);if(btn)btn.textContent='❚❚';
-  }catch(err){console.error(err);toast('Preview tidak dapat diputar di browser ini.');stopCardPreview(index)}
+  }catch(err){
+    console.error('card preview',err);
+    toast('Preview tidak dapat diputar.');
+    stopCardPreview(index);
+  }
 }
 
 function stopCardPreview(index){
   const p=cardPlayers.get(index);if(!p)return;
   p.playing=false;
   if(p.raf)cancelAnimationFrame(p.raf);p.raf=null;
-  if(p.timer)clearTimeout(p.timer);p.timer=null;
-  try{p.v.pause();p.v.currentTime=p.m.start}catch{}
-  try{if(p.player)p.player.pause()}catch{}
-  try{if(p.ac)p.ac.suspend()}catch{}
-  const card=document.querySelector(`[data-card-index="${index}"]`);
-  if(card&&p.canvas){const thumb=card.querySelector('.thumb');if(thumb){thumb.replaceChildren(p.canvas);const rating=document.createElement('div');rating.className='rating';rating.textContent=`⭐ ${p.m.score}`;thumb.appendChild(rating);const badge=document.createElement('div');badge.className='play-badge';badge.dataset.playCard=index;badge.textContent='▶';thumb.appendChild(badge);badge.onclick=()=>toggleCardPreview(index);}}
+  try{p.v.pause()}catch{}
+  try{p.v.currentTime=p.m.start}catch{}
   try{drawVertical(p.ctx,p.v,p.canvas.width,p.canvas.height)}catch{}
-  const btn=document.querySelector(`[data-play-card="${index}"]`);if(btn)btn.textContent='▶';
+  const btn=document.querySelector(`[data-play-card="${index}"]`);if(btn)btn.textContent='▶ Play';
 }
 
 function reasonFor(m){const s=m.signals||{};const parts=[];if(s.audioJump>.18)parts.push('lonjakan audio');if(s.event>.42)parts.push('indikasi kejadian mendadak');if(s.motion>.35)parts.push('aktivitas visual tinggi');if(s.reaction>.5)parts.push('reaksi/intensitas tinggi');if(s.visualJump>.15)parts.push('perubahan visual');if(s.build>.4)parts.push('ada build-up sebelum kejadian');return parts.length?parts.join(', ')+'.':'kombinasi sinyal visual dan audio paling kuat di sekitar timestamp ini.'}
@@ -280,30 +263,42 @@ $('#scanBtn').onclick=scanVideo;
 let previewRAF=null, previewVideoEl=null, previewPlaying=false;
 function stopRenderedPreview(){
   if(previewRAF)cancelAnimationFrame(previewRAF);previewRAF=null;previewPlaying=false;
-  if(previewVideoEl){try{previewVideoEl.pause();}catch{};previewVideoEl.src='';previewVideoEl=null;}
+  if(previewVideoEl){try{previewVideoEl.pause();}catch{};try{previewVideoEl.currentTime=0;}catch{};previewVideoEl=null;}
 }
-function drawFrameToCanvas(ctx,v,canvas){drawVertical(ctx,v,canvas.width,canvas.height);}
 async function startRenderedMomentPreview(m,canvasId){
   const canvas=document.getElementById(canvasId);if(!canvas)return;
   const ctx=canvas.getContext('2d',{alpha:false,desynchronized:true});
-  const v=document.createElement('video');v.src=sourceURL;v.muted=true;v.playsInline=true;v.preload='auto';
+  const v=document.createElement('video');v.src=sourceURL;v.muted=false;v.volume=1;v.playsInline=true;v.preload='auto';
   await new Promise((res,rej)=>{v.onloadedmetadata=res;v.onerror=rej});
   try{facecamRegion=await detectFacecamRegion(v)}catch{facecamRegion=null}
   await seek(v,m.start);
-  previewVideoEl=v;previewPlaying=true;
+  previewVideoEl=v;
+  previewPlaying=false;
   const end=Math.min(v.duration,m.start+m.duration);
-  const loop=()=>{if(!previewPlaying)return;drawFrameToCanvas(ctx,v,canvas);if(v.currentTime>=end-.05){v.currentTime=m.start;}previewRAF=requestAnimationFrame(loop)};
-  loop();
-  // Studio preview is intentionally NOT autoplayed. User controls it with the canvas click.
-  canvas.onclick=async()=>{if(!previewPlaying)return;try{if(v.paused)await v.play();else v.pause()}catch{}};
+  const loop=()=>{
+    if(!previewPlaying)return;
+    drawVertical(ctx,v,canvas.width,canvas.height);
+    if(v.currentTime>=end-.04){v.pause();v.currentTime=m.start;previewPlaying=false;$('#studioPlay').textContent='▶ Play';return;}
+    previewRAF=requestAnimationFrame(loop);
+  };
+  drawVertical(ctx,v,canvas.width,canvas.height);
+  $('#studioPlay').onclick=async()=>{
+    try{
+      if(v.paused){
+        if(v.currentTime<m.start || v.currentTime>=end-.04)await seek(v,m.start);
+        await v.play();previewPlaying=true;$('#studioPlay').textContent='❚❚ Pause';loop();
+      }else{
+        v.pause();previewPlaying=false;if(previewRAF)cancelAnimationFrame(previewRAF);previewRAF=null;$('#studioPlay').textContent='▶ Play';
+      }
+    }catch(e){toast('Preview tidak dapat diputar: '+(e.message||'browser menolak playback.'));}
+  };
 }
 function renderStudioPreview(m){
   stopRenderedPreview();
   const box=document.querySelector('.preview-box');
   box.innerHTML='<canvas id="studioCanvas" width="540" height="960" aria-label="Preview klip 9:16"></canvas><div class="preview-overlay" id="previewOverlay"></div><button class="studio-play" id="studioPlay" type="button">▶ Play</button>';
   $('#previewOverlay').textContent=`${m.title} · ⭐ ${m.score}/100 · ${fmt(m.start)} · ${Math.round(m.duration)} detik · 9:16`;
-  startRenderedMomentPreview(m,'studioCanvas');
-  $('#studioPlay').onclick=async()=>{if(!previewVideoEl)return;try{if(previewVideoEl.paused){await previewVideoEl.play();$('#studioPlay').textContent='❚❚ Pause'}else{previewVideoEl.pause();$('#studioPlay').textContent='▶ Play'}}catch{toast('Preview tidak dapat diputar.')}};
+  startRenderedMomentPreview(m,'studioCanvas').catch(()=>toast('Preview gagal dimuat.'));
 }
 
 let facecamRegion=null;
@@ -351,59 +346,60 @@ async function makeClip(){
   if(!selectedMoment||!sourceURL)return;
   const button=$('#makeClipBtn');button.disabled=true;
   const res=($('#resolutionSelect')?.value||'720x1280').split('x').map(Number);const outW=res[0],outH=res[1];
-  $('#exportStatus').textContent=`Merender ${outW}×${outH}...`;
+  $('#exportStatus').textContent=`Menyiapkan ${outW}×${outH}...`;
   if(generatedURL)URL.revokeObjectURL(generatedURL);
-  let rec=null,drawTimer=null,ended=false,ac=null;
+  let rec=null,drawRAF=null,ended=false;
   try{
-    const v=document.createElement('video');v.src=sourceURL;v.playsInline=true;v.preload='auto';v.muted=true;v.volume=1;v.playbackRate=1;
-    await new Promise((res,rej)=>{v.onloadedmetadata=res;v.onerror=rej});
+    const v=document.createElement('video');v.src=sourceURL;v.playsInline=true;v.preload='auto';v.muted=false;v.volume=1;
+    await new Promise((resolve,reject)=>{v.onloadedmetadata=resolve;v.onerror=reject});
     try{facecamRegion=await detectFacecamRegion(v)}catch{facecamRegion=null}
     const canvas=document.createElement('canvas');canvas.width=outW;canvas.height=outH;
     const ctx=canvas.getContext('2d',{alpha:false,desynchronized:true});if(!ctx)throw new Error('Canvas renderer tidak tersedia.');
-
-    // Video dari canvas; audio dari sumber video melalui AudioContext agar track kreator + game stabil.
     const stream=canvas.captureStream(30);
-    let audioDest=null;
-    try{
-      ac=new (window.AudioContext||window.webkitAudioContext)();
-      const src=ac.createMediaElementSource(v);audioDest=ac.createMediaStreamDestination();src.connect(audioDest);
-      audioDest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+    let audioTracks=[];
+    // Prefer the browser's native media capture: it carries the original creator + game mix unchanged.
+    if(typeof v.captureStream==='function'){
+      try{audioTracks=v.captureStream().getAudioTracks()}catch{}
+    }
+    if(audioTracks.length){audioTracks.forEach(t=>stream.addTrack(t));}
+    else{
+      // Fallback for browsers that do not expose media-element capture audio.
+      const ac=new (window.AudioContext||window.webkitAudioContext)();
+      const src=ac.createMediaElementSource(v);const dest=ac.createMediaStreamDestination();src.connect(dest);dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
       if(ac.state==='suspended')await ac.resume();
-    }catch(err){
-      console.warn('WebAudio audio capture gagal, mencoba captureStream audio.',err);
-      if(typeof v.captureStream==='function')v.captureStream().getAudioTracks().forEach(t=>stream.addTrack(t));
+      v.__aiclipAC=ac;
     }
     const mime=MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')?'video/webm;codecs=vp9,opus':(MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')?'video/webm;codecs=vp8,opus':'video/webm');
-    rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:7_500_000,audioBitsPerSecond:192_000});
+    rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:6_000_000,audioBitsPerSecond:192_000});
     const chunks=[];rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-    const recStopped=new Promise((resolve,reject)=>{rec.onstop=resolve;rec.onerror=e=>reject(e.error||new Error('MediaRecorder error'))});
+    const stopped=new Promise((resolve,reject)=>{rec.onstop=resolve;rec.onerror=e=>reject(e.error||new Error('MediaRecorder error'))});
     const start=clamp(selectedMoment.start,0,Math.max(0,v.duration-.05));
     const end=Math.min(v.duration,start+Math.min(120,Math.max(.5,selectedMoment.duration||selectedMoment.sourceDuration||30)));const total=Math.max(.1,end-start);
     await seek(v,start);drawVertical(ctx,v,outW,outH);
-
-    const stop=()=>{if(ended)return;ended=true;if(drawTimer)clearInterval(drawTimer);drawTimer=null;try{v.pause()}catch{};if(rec&&rec.state!=='inactive')rec.stop()};
-    rec.start(1000);await v.play();
-    // 30 FPS timer keeps canvas capture steady without starving the main thread.
-    drawTimer=setInterval(()=>{
-      if(ended)return;drawVertical(ctx,v,outW,outH);
+    rec.start(1000);
+    await v.play();
+    const render=()=>{
+      if(ended)return;
+      drawVertical(ctx,v,outW,outH);
       const pct=clamp((v.currentTime-start)/total,0,1);$('#exportStatus').textContent=`Membuat ${outW}×${outH}... ${Math.round(pct*100)}%`;
-      if(v.currentTime>=end-.04)stop();
-    },33);
-
-    // Hard safety margin: enough time for real-time rendering plus browser finalization.
-    const safety=Math.max(15000,(total+15)*1000);
-    await Promise.race([recStopped,new Promise((_,rej)=>setTimeout(()=>rej(new Error('Export timeout — render browser terlalu lambat')),safety))]);
+      if(v.currentTime>=end-.04){stop();return;}
+      drawRAF=requestAnimationFrame(render);
+    };
+    const stop=()=>{if(ended)return;ended=true;if(drawRAF)cancelAnimationFrame(drawRAF);drawRAF=null;try{v.pause()}catch{};if(rec&&rec.state!=='inactive')rec.stop()};
+    render();
+    const safety=Math.max(30000,(total+30)*1000);
+    await Promise.race([stopped,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Export timeout — browser terlalu lambat merender video.')),safety))]);
     const blob=new Blob(chunks,{type:mime.split(';')[0]});generatedURL=URL.createObjectURL(blob);
     const filename=`AI-CLIP-${(selectedMoment.title||'clip').replace(/[^a-z0-9]+/gi,'-').toLowerCase()}-${outW}x${outH}.webm`;
     const a=$('#downloadBtn');a.href=generatedURL;a.download=filename;a.classList.remove('hidden','disabled');a.setAttribute('aria-disabled','false');
-    $('#downloadNote').textContent=`Klip ${outW}×${outH} siap. Jika browser tidak memulai unduhan otomatis, gunakan tombol Download Ulang Klip.`;
-    $('#exportStatus').textContent=`Klip selesai — ${outW}×${outH} 9:16 + audio asli.`;
-    // Programmatic download is attempted; manual fallback remains visible.
-    try{a.click()}catch{}
-    toast(`Klip ${outW}×${outH} selesai.`);
+    $('#downloadNote').textContent=`Klip ${outW}×${outH} siap diunduh.`;$('#exportStatus').textContent=`Klip selesai — ${outW}×${outH} 9:16 + audio asli.`;
+    // Trigger only after a complete Blob exists; keep manual link visible as fallback.
+    const link=document.createElement('a');link.href=generatedURL;link.download=filename;document.body.appendChild(link);link.click();link.remove();
+    toast('Klip selesai dan siap di-download.');
+    try{if(v.__aiclipAC)await v.__aiclipAC.close()}catch{}
   }catch(e){
     console.error(e);if(rec&&rec.state!=='inactive')try{rec.stop()}catch{};
     $('#exportStatus').textContent='Export gagal: '+(e.message||'browser tidak mendukung MediaRecorder.');toast('Export gagal.');
-  }finally{button.disabled=false;if(drawTimer)clearInterval(drawTimer);if(ac)try{await ac.close()}catch{}}
+  }finally{button.disabled=false;if(drawRAF)cancelAnimationFrame(drawRAF);}
 }
 $('#makeClipBtn').onclick=makeClip;
