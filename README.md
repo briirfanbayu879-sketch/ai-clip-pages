@@ -1,19 +1,35 @@
 # AI-CLIP Smart Scan — GitHub Pages
 
-Browser-only version. Tidak membutuhkan server Python.
+Browser-only AI-CLIP upgrade. Tidak membutuhkan server atau API berbayar.
+
+## Fitur yang benar-benar diimplementasikan
+- Smart Scan adaptif untuk video pendek maupun panjang; interval sampling menyesuaikan durasi.
+- Ranking 0–100 berbasis gabungan sinyal visual + audio: perubahan frame, intensitas audio, lonjakan audio, perubahan visual, build-up, event, dan penalti bagian monoton.
+- Kandidat diberi kategori dan alasan pemilihan, bukan hanya label "high activity".
+- Diversity filter supaya kandidat tidak menumpuk pada timestamp yang sama.
+- Window klip otomatis 15/30/60 detik dengan usaha mempertahankan build-up sebelum event.
+- Export 9:16 melalui canvas + MediaRecorder browser dengan audio bila browser mendukung capture Web Audio.
+- Adaptive facecam framing berbasis heuristik area wajah/skin pada sudut frame. Ini BUKAN model face detector dan tidak diklaim sebagai face detection AI.
+- Caption dan hashtag disesuaikan dengan kategori momen.
+- Semua proses berat tetap asynchronous sehingga UI tidak sengaja dikunci/di-freeze.
+
+## Keterbatasan yang sengaja tidak dipalsukan
+- Project ini belum memakai Whisper/ASR browser untuk transkripsi ucapan dari file video. Implementasi speech-to-text penuh membutuhkan model ASR yang cukup besar dan perlu di-load di browser; menambahkan tombol/mock subtitle tanpa model nyata akan menyesatkan.
+- Preview sebelum export tetap menggunakan source video. Renderer export adalah canvas 9:16. Setelah export, file yang di-download adalah hasil renderer tersebut. Menyamakan preview dan export 100% membutuhkan preview pipeline berbasis canvas yang lebih lanjut.
+- Export saat ini WebM karena MediaRecorder merupakan jalur browser-native paling stabil. Jangan menganggap output sebagai MP4.
 
 ## Cara pakai
-1. Upload semua file ke repository GitHub.
-2. Aktifkan GitHub Pages dari `main` / root.
+1. Upload seluruh file ke repository GitHub.
+2. Aktifkan GitHub Pages dari branch `main` / root.
 3. Buka halaman Pages.
 4. Upload video.
-5. Klik `Mulai Smart Scan`.
-6. Momen terbaik akan tampil otomatis, tanpa tombol "+ Masukkan Momen Terbaik".
+5. Klik **Mulai Smart Scan**.
+6. Pilih 15, 30, atau 60 detik.
+7. Pilih kandidat dan klik **Buat & Rekam Klip**.
+8. Download file `.webm`.
 
-## Catatan teknis
-- Smart Scan memakai sampling frame agar video panjang tidak diproses frame-per-frame selama durasi penuh.
-- Rating 0–100 adalah ranking otomatis berbasis sinyal visual seperti perubahan frame dan karakteristik gambar; ini bukan klaim bahwa model memahami isi percakapan manusia secara penuh.
-- Preview menggunakan video asli.
-- Export menggunakan MediaRecorder browser dan menghasilkan WebM.
-- Audio dicoba ikut direkam melalui Web Audio API; dukungan dapat berbeda antar-browser.
-- Caption/hashtag dibuat otomatis berdasarkan kategori/ranking. Untuk caption yang benar-benar memahami isi percakapan, dibutuhkan model speech-to-text/LLM tambahan.
+## File utama
+- `index.html` — struktur UI.
+- `style.css` — tampilan dan layout.
+- `app.js` — Smart Scan, ranking, adaptive framing, preview, dan export.
+- `.nojekyll` — kompatibilitas GitHub Pages.
