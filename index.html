@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1020">
+  <meta name="description" content="AI-CLIP — pemilih momen dan pemotong video yang berjalan langsung di browser.">
+  <title>AI-CLIP — Browser Video Clipper</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#top" aria-label="AI-CLIP beranda"><span class="brand-mark">✂</span><span>AI-CLIP</span></a>
+    <span class="topnote"><span class="status-dot"></span> Pemrosesan di browser</span>
+  </header>
+
+  <main id="top" class="shell">
+    <section class="hero">
+      <div>
+        <p class="eyebrow">BROWSER-BASED VIDEO WORKSPACE</p>
+        <h1>Temukan momen terbaik.<br><span>Jadikan klip.</span></h1>
+        <p class="hero-copy">Pilih video dari perangkat, transkripsikan audio dengan Whisper di browser, temukan bagian menarik, lalu ekspor klip.</p>
+      </div>
+      <div class="hero-chip"><span>PRIVATE BY DESIGN</span><strong>File video tetap di perangkatmu</strong></div>
+    </section>
+
+    <section class="panel upload-panel">
+      <div class="section-heading">
+        <div><p class="eyebrow">01 / INPUT</p><h2>Masukkan video</h2></div>
+        <span class="step-pill">MP4 · MOV · WEBM · MKV</span>
+      </div>
+      <label class="dropzone" id="dropzone" for="videoFile">
+        <input id="videoFile" type="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v">
+        <span class="upload-icon">↑</span>
+        <strong>Pilih video atau tarik file ke sini</strong>
+        <span class="muted">Video diproses lokal di browser. Tidak diunggah ke GitHub.</span>
+      </label>
+      <div id="fileInfo" class="file-info hidden"></div>
+    </section>
+
+    <section class="workspace-grid">
+      <div class="panel preview-panel">
+        <div class="section-heading compact">
+          <div><p class="eyebrow">02 / PREVIEW</p><h2>Video</h2></div>
+          <span id="videoState" class="muted small">Belum ada video</span>
+        </div>
+        <div class="video-stage">
+          <video id="player" controls playsinline preload="metadata"></video>
+          <div id="emptyPreview" class="empty-preview"><span>▶</span><p>Preview video muncul di sini</p></div>
+        </div>
+        <div class="metadata-row" id="metadata">
+          <div><span>Durasi</span><strong>—</strong></div>
+          <div><span>Resolusi</span><strong>—</strong></div>
+          <div><span>Ukuran file</span><strong>—</strong></div>
+        </div>
+      </div>
+
+      <div class="panel analysis-panel">
+        <div class="section-heading compact">
+          <div><p class="eyebrow">03 / AI ANALYSIS</p><h2>Analisis & transkripsi</h2></div>
+          <span class="ai-badge">WHISPER TINY</span>
+        </div>
+        <p class="muted body-copy">Model Whisper diunduh satu kali dari Hugging Face lalu disimpan di cache browser. Analisis memutar video dan dapat berhenti sementara ketika model memproses potongan audio.</p>
+        <div class="field-row">
+          <label for="language">Bahasa audio</label>
+          <select id="language">
+            <option value="indonesian" selected>Indonesia</option>
+            <option value="english">English</option>
+            <option value="auto">Deteksi otomatis</option>
+          </select>
+        </div>
+        <button id="analyzeBtn" class="btn btn-primary" disabled>Mulai transkripsi & cari momen</button>
+        <div class="progress-wrap hidden" id="progressWrap">
+          <div class="progress-track"><div id="progressBar"></div></div>
+          <div class="progress-meta"><span id="progressText">Menyiapkan model…</span><span id="progressPercent">0%</span></div>
+        </div>
+        <p id="analysisStatus" class="status-line" role="status">Pilih video terlebih dahulu.</p>
+        <details class="manual-transcript">
+          <summary>Atau tempel transkrip sendiri</summary>
+          <p class="muted small">Untuk contoh format, setiap baris boleh berisi teks percakapan. Sistem akan mencari kata/frasa pemicu, tetapi waktu momen otomatis hanya perkiraan jika tidak ada transkripsi bertimestamp.</p>
+          <textarea id="manualTranscript" rows="5" placeholder="Contoh:&#10;Ternyata ini cara paling mudah...&#10;Hahaha, aku tidak menyangka hasilnya begini!"></textarea>
+          <button id="analyzeTextBtn" class="btn btn-secondary">Analisis teks yang ditempel</button>
+        </details>
+      </div>
+    </section>
+
+    <section class="panel moments-panel">
+      <div class="section-heading">
+        <div><p class="eyebrow">04 / MOMENTS</p><h2>Momen yang ditemukan</h2></div>
+        <span id="momentCount" class="count-pill">0 momen</span>
+      </div>
+      <p class="muted body-copy">Saran momen dibuat dari isi transkrip dan kata/frasa pemicu. Skor adalah peringkat heuristik, bukan penilaian emosi atau pemahaman video yang sempurna.</p>
+      <div id="momentsList" class="empty-list">Belum ada momen. Jalankan analisis atau tempel transkrip.</div>
+    </section>
+
+    <section class="panel transcript-panel">
+      <div class="section-heading">
+        <div><p class="eyebrow">05 / TRANSCRIPT</p><h2>Transkrip</h2></div>
+        <button id="copyTranscriptBtn" class="btn btn-small btn-secondary" disabled>Salin teks</button>
+      </div>
+      <div id="transcriptList" class="transcript-list muted">Transkrip akan tampil setelah analisis selesai.</div>
+    </section>
+
+    <section class="panel queue-panel">
+      <div class="section-heading">
+        <div><p class="eyebrow">06 / EXPORT</p><h2>Daftar klip</h2></div>
+        <span id="queueCount" class="count-pill">0 klip</span>
+      </div>
+      <div class="manual-clip-form">
+        <div class="field-row"><label for="manualStart">Mulai (detik)</label><input id="manualStart" type="number" min="0" step="0.1" value="0"></div>
+        <div class="field-row"><label for="manualEnd">Selesai (detik)</label><input id="manualEnd" type="number" min="0" step="0.1" value="15"></div>
+        <div class="field-row title-field"><label for="manualTitle">Nama klip</label><input id="manualTitle" type="text" value="Klip pilihan saya" maxlength="70"></div>
+        <button id="addManualBtn" class="btn btn-secondary" disabled>+ Tambah klip manual</button>
+      </div>
+      <div class="export-options">
+        <div class="field-row"><label for="aspect">Rasio ekspor</label><select id="aspect"><option value="vertical" selected>Vertikal 9:16</option><option value="original">Ikuti rasio asli</option></select></div>
+        <label class="check-option"><input id="burnCaption" type="checkbox" checked> Sisipkan teks transkrip sebagai subtitle</label>
+      </div>
+      <div id="queueList" class="empty-list">Tambahkan momen ke daftar klip atau tentukan rentang waktu manual.</div>
+      <div id="renderStatus" class="status-line" role="status"></div>
+    </section>
+
+    <section class="notice-panel">
+      <strong>Batasan versi GitHub Pages</strong>
+      <p>Versi ini berjalan di browser, bukan server. Whisper Tiny harus diunduh saat pertama kali dipakai; pemrosesan video panjang membutuhkan waktu, memori, dan daya komputer. Ekspor menghasilkan WebM. Crop vertikal memakai crop tengah, bukan pelacakan wajah otomatis. Fitur ini tidak menjamin semua momen lucu atau menarik akan ditemukan.</p>
+    </section>
+
+    <footer class="footer">AI-CLIP · Browser-only build · Video tidak dikirim ke server aplikasi</footer>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
