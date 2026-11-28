@@ -184,108 +184,222 @@ function renderResults(){
   state.moments=m;
   $('#resultCount').textContent=`${m.length} momen`;
   $('#resultSummary').textContent=m.length?`Menampilkan kandidat ${activeFilter==='all'?'semua jenis':activeFilter}. Skor menggabungkan audio, visual, build-up, kejutan, reaksi, dan penalti bagian monoton.`:'Tidak ada kandidat kuat untuk jenis momen ini.';
-  if(!m.length){$('#topResult').innerHTML='<div class="caption-empty" style="padding:30px">Belum menemukan kandidat yang cukup kuat.</div>';$('#momentGrid').innerHTML='';return}
+  if(!m.length){$('#topResult').innerHTML='<div class="caption-empty" style="padding:30px">Belum menemukan kandidat yang cukup kuat.</div>';return}
+  const top=m[0];$('#topResult').innerHTML=`<div class="top-inner"><div class="top-video"><canvas id="topCanvas" width="540" height="960"></canvas><div class="render-badge">9:16 · AI CUT</div></div><div class="top-info"><div class="score">${top.score}<small>/100</small></div><span class="tag">${escapeHTML(top.category)}</span><h3>${escapeHTML(top.title)}</h3><p>${escapeHTML(captionFor(top))}</p><p><b>${fmt(top.start)} → ${fmt(top.start+top.duration)}</b> · <b>${Math.round(top.duration)} detik</b></p><p class="reason"><b>Kenapa dipilih:</b> ${reasonFor(top)}</p><div class="mini-actions"><button class="primary" data-select-top>▶ Preview & Pilih</button><button class="secondary" data-top-clip>✂ Buat Klip</button></div></div></div>`;
+  startRenderedMomentPreview(top,'topCanvas'); $('[data-select-top]').onclick=()=>selectMoment(top);$('[data-top-clip]').onclick=()=>{selectMoment(top);makeClip()};
+  $('#momentGrid').innerHTML=m.slice(1).map((x,i)=>`<article class="moment-card" data-card-index="${i}"><div class="thumb rendered-thumb"><canvas class="moment-canvas" width=360 height=640></canvas><div class="rating">⭐ ${x.score}</div><div class="play-badge" data-play-card="${i}">▶</div></div><div class="moment-body"><h3>${escapeHTML(x.title)}</h3><p>${fmt(x.start)} → ${fmt(x.start+x.duration)} · ${Math.round(x.duration)} detik · 9:16</p><p class="moment-reason">${escapeHTML(reasonFor(x))}</p><div class="card-caption">${escapeHTML(captionFor(x))}</div><div class="card-hashtags">${escapeHTML(hashtags(x))}</div><div class="moment-actions"><button class="small-btn" data-i="${i}">▶ Play</button><button class="small-btn" data-stop="${i}">■ Stop</button><button class="small-btn download-card" data-clip="${i}">↓ Download</button></div></div></article>`).join('');
+  m.slice(1).forEach((x,i)=>setupCardPreview(x,i));
+  $('#momentGrid').querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>selectMoment(m[+b.dataset.i+1]));
+  $('#momentGrid').querySelectorAll('[data-stop]').forEach(b=>b.onclick=()=>stopCardPreview(+b.dataset.stop));
+  $('#momentGrid').querySelectorAll('[data-play-card]').forEach(b=>b.onclick=()=>toggleCardPreview(+b.dataset.playCard));
+  $('#momentGrid').querySelectorAll('[data-clip]').forEach(b=>b.onclick=()=>{selectMoment(m[+b.dataset.clip+1]);makeClip()});
+  selectMoment(top);
+}
+const cardPlayers = new Map();
 
-  // Penting: kartu hasil TIDAK lagi membuat video/canvas playback sendiri.
-  // Semua playback dikendalikan oleh satu elemen <video> native di Clip Studio.
-  // Ini mencegah banyak MediaStream/video tersembunyi membuat browser macet.
-  const top=m[0];
-  $('#topResult').innerHTML=`<div class="top-inner"><div class="top-video"><canvas id="topCanvas" width="540" height="960"></canvas><div class="render-badge">9:16 · AI CUT</div></div><div class="top-info"><div class="score">${top.score}<small>/100</small></div><span class="tag">${escapeHTML(top.category)}</span><h3>${escapeHTML(top.title)}</h3><p>${escapeHTML(captionFor(top))}</p><p><b>${fmt(top.start)} → ${fmt(top.start+top.duration)}</b> · <b>${Math.round(top.duration)} detik</b></p><p class="reason"><b>Kenapa dipilih:</b> ${reasonFor(top)}</p><div class="mini-actions"><button class="primary" data-select-top>▶ Play & Pilih</button><button class="secondary" data-top-clip>✂ Download Klip</button></div></div></div>`;
-
-  $('#momentGrid').innerHTML=m.slice(1).map((x,i)=>`<article class="moment-card" data-card-index="${i}"><div class="thumb rendered-thumb"><canvas class="moment-canvas" width="360" height="640"></canvas><div class="rating">⭐ ${x.score}</div></div><div class="moment-body"><h3>${escapeHTML(x.title)}</h3><p>${fmt(x.start)} → ${fmt(x.start+x.duration)} · ${Math.round(x.duration)} detik · 9:16</p><p class="moment-reason">${escapeHTML(reasonFor(x))}</p><div class="card-caption">${escapeHTML(captionFor(x))}</div><div class="card-hashtags">${escapeHTML(hashtags(x))}</div><div class="card-status"></div><div class="moment-actions"><button type="button" class="small-btn" data-play="${i}">▶ Play</button><button type="button" class="small-btn" data-stop="${i}">■ Stop</button><button type="button" class="small-btn download-card" data-clip="${i}">↓ Download</button></div></div></article>`).join('');
-
-  // Buat thumbnail statis saja. Tidak ada playback/MediaRecorder di kartu.
-  drawStaticThumbnails(m);
-
-  $('[data-select-top]').onclick=()=>selectMoment(top,true);
-  $('[data-top-clip]').onclick=()=>{selectMoment(top,true);makeClip();};
-
-  $('#momentGrid').querySelectorAll('[data-play]').forEach(btn=>btn.addEventListener('click',()=>{
-    const idx=Number(btn.dataset.play)+1;
-    selectMoment(m[idx],true);
-    playSelectedMoment();
-  }));
-  $('#momentGrid').querySelectorAll('[data-stop]').forEach(btn=>btn.addEventListener('click',()=>stopSelectedMoment()));
-  $('#momentGrid').querySelectorAll('[data-clip]').forEach(btn=>btn.addEventListener('click',async()=>{
-    const idx=Number(btn.dataset.clip)+1;
-    const mm=m[idx];
-    selectMoment(mm,false);
-    await makeClip();
-  }));
-
-  selectMoment(top,false);
+function setupCardPreview(m,index){
+  const card=document.querySelector(`[data-card-index="${index}"]`); if(!card)return;
+  const canvas=card.querySelector('.moment-canvas');
+  const ctx=canvas.getContext('2d',{alpha:false,desynchronized:true});
+  const v=document.createElement('video');
+  v.src=sourceURL; v.muted=false; v.volume=1; v.playsInline=true; v.preload='metadata';
+  const p={v,canvas,ctx,playing:false,raf:null,m,ready:false};
+  cardPlayers.set(index,p);
+  v.addEventListener('loadedmetadata',async()=>{
+    p.ready=true;
+    try{await seek(v,m.start);drawVertical(ctx,v,canvas.width,canvas.height)}catch{}
+  },{once:true});
 }
 
-async function drawStaticThumbnails(moments){
-  const shared=getSharedSourcePreviewVideo();
-  try{await ensureVideoReady(shared);if(!facecamRegion)try{facecamRegion=await detectFacecamRegion(shared)}catch{facecamRegion=null;} }catch{return}
-  const items=moments.map((m,i)=>({m,i,canvas:i===0?document.getElementById('topCanvas'):document.querySelector(`[data-card-index="${i-1}"] .moment-canvas`)}));
-  for(const item of items){
-    if(!item.canvas)continue;
-    try{await seek(shared,item.m.start);const ctx=item.canvas.getContext('2d',{alpha:false});drawVertical(ctx,shared,item.canvas.width,item.canvas.height);}catch{}
-    await wait(8);
+async function toggleCardPreview(index){
+  const p=cardPlayers.get(index); if(!p)return;
+  if(p.playing){stopCardPreview(index);return;}
+  try{
+    if(!p.ready){
+      await new Promise((resolve,reject)=>{
+        if(p.v.readyState>=1)return resolve();
+        const ok=()=>{cleanup();resolve()}; const bad=e=>{cleanup();reject(e)};
+        const cleanup=()=>{p.v.removeEventListener('loadedmetadata',ok);p.v.removeEventListener('error',bad)};
+        p.v.addEventListener('loadedmetadata',ok,{once:true});p.v.addEventListener('error',bad,{once:true});
+      });
+      p.ready=true;
+    }
+    await seek(p.v,p.m.start);
+    p.v.currentTime=p.m.start;
+    p.v.muted=false;p.v.volume=1;
+    await p.v.play();
+    p.playing=true;
+    const end=Math.min(p.v.duration,p.m.start+p.m.duration);
+    const draw=()=>{
+      if(!p.playing)return;
+      drawVertical(p.ctx,p.v,p.canvas.width,p.canvas.height);
+      if(p.v.currentTime>=end-.04){stopCardPreview(index);return;}
+      p.raf=requestAnimationFrame(draw);
+    };
+    draw();
+    const btn=document.querySelector(`[data-play-card="${index}"]`);if(btn)btn.textContent='❚❚';
+  }catch(err){
+    console.error('card preview',err);
+    toast('Preview tidak dapat diputar.');
+    stopCardPreview(index);
   }
 }
 
-const renderedClipCache = new Map();
-function getSharedSourcePreviewVideo(){
-  if(sharedSourcePreviewVideo && sharedSourcePreviewVideo.src===sourceURL)return sharedSourcePreviewVideo;
-  sharedSourcePreviewVideo=document.createElement('video');
-  sharedSourcePreviewVideo.src=sourceURL;
-  sharedSourcePreviewVideo.preload='auto';
-  sharedSourcePreviewVideo.muted=false;
-  sharedSourcePreviewVideo.volume=1;
-  sharedSourcePreviewVideo.playsInline=true;
-  return sharedSourcePreviewVideo;
-}
-let sharedSourcePreviewVideo=null;
-
-function setupNativeMomentPreview(m){
-  stopSelectedMoment();
-  if(previewVideo.__clipTimeHandler) previewVideo.removeEventListener('timeupdate',previewVideo.__clipTimeHandler);
-  previewVideo.src=sourceURL;
-  previewVideo.controls=true;
-  previewVideo.playsInline=true;
-  previewVideo.muted=false;
-  previewVideo.volume=1;
-  previewVideo.classList.add('vertical-preview');
-  const start=clamp(m.start,0,Math.max(0,(previewVideo.duration||999999)-.05));
-  const end=start+Math.min(120,Math.max(.5,m.duration||30));
-  const onTime=()=>{
-    if(previewVideo.currentTime>=end-.05){previewVideo.pause();previewVideo.currentTime=start;previewVideo.removeEventListener('timeupdate',onTime);}
-  };
-  previewVideo.addEventListener('loadedmetadata',()=>{try{previewVideo.currentTime=start}catch{}},{once:true});
-  previewVideo.__clipTimeHandler=onTime;
-  previewVideo.addEventListener('timeupdate',onTime);
-  previewVideo.dataset.clipStart=String(start);
-  previewVideo.dataset.clipEnd=String(end);
-}
-function playSelectedMoment(){
-  if(!selectedMoment||!sourceURL)return;
-  const start=Number(previewVideo.dataset.clipStart||selectedMoment.start);
-  const end=Number(previewVideo.dataset.clipEnd||start+selectedMoment.duration);
-  if(Math.abs(previewVideo.currentTime-start)>0.2 || previewVideo.currentTime>=end-.05)previewVideo.currentTime=start;
-  const startPlayback=()=>previewVideo.play().catch(()=>toast('Browser menolak playback. Tekan Play lagi pada video.'));
-  if(previewVideo.readyState>=2) startPlayback(); else previewVideo.addEventListener('loadeddata',startPlayback,{once:true});
-}
-function stopSelectedMoment(){try{previewVideo.pause()}catch{};}
-
-function selectMoment(m,autoplay=false){
-  selectedMoment={...m,duration:m.sourceDuration||m.duration};
-  $('#previewOverlay').textContent=`${selectedMoment.title} · ⭐ ${selectedMoment.score}/100 · ${fmt(selectedMoment.start)} · ${Math.round(selectedMoment.duration)} detik · 9:16`;
-  $('#selectedInfo').innerHTML=`<b>${escapeHTML(selectedMoment.title)}</b><br>⭐ ${selectedMoment.score}/100 · ${escapeHTML(selectedMoment.category)}<br>${fmt(selectedMoment.start)} → ${fmt(selectedMoment.start+selectedMoment.duration)} · <b>${Math.round(selectedMoment.duration)} detik</b><br><small>${escapeHTML(reasonFor(selectedMoment))}</small>`;
-  $('#makeClipBtn').disabled=false;
-  $('#captionCard').innerHTML=`<div class="caption-title">${escapeHTML(selectedMoment.title)} · ⭐ ${selectedMoment.score}/100</div><div class="caption-text">${escapeHTML(captionFor(selectedMoment))}</div><div class="hashtags">${hashtags(selectedMoment)}</div>`;
-  setupNativeMomentPreview(selectedMoment);
-  if(autoplay)playSelectedMoment();
+function stopCardPreview(index){
+  const p=cardPlayers.get(index);if(!p)return;
+  p.playing=false;
+  if(p.raf)cancelAnimationFrame(p.raf);p.raf=null;
+  try{p.v.pause()}catch{}
+  try{p.v.currentTime=p.m.start}catch{}
+  try{drawVertical(p.ctx,p.v,p.canvas.width,p.canvas.height)}catch{}
+  const btn=document.querySelector(`[data-play-card="${index}"]`);if(btn)btn.textContent='▶ Play';
 }
 
+function reasonFor(m){const s=m.signals||{};const parts=[];if(s.audioJump>.18)parts.push('lonjakan audio');if(s.event>.42)parts.push('indikasi kejadian mendadak');if(s.motion>.35)parts.push('aktivitas visual tinggi');if(s.reaction>.5)parts.push('reaksi/intensitas tinggi');if(s.visualJump>.15)parts.push('perubahan visual');if(s.build>.4)parts.push('ada build-up sebelum kejadian');return parts.length?parts.join(', ')+'.':'kombinasi sinyal visual dan audio paling kuat di sekitar timestamp ini.'}
+function selectMoment(m){selectedMoment={...m,duration:m.sourceDuration||m.duration};$('#previewOverlay').textContent=`${selectedMoment.title} · ⭐ ${selectedMoment.score}/100 · ${fmt(selectedMoment.start)} · ${Math.round(selectedMoment.duration)} detik · 9:16`;$('#selectedInfo').innerHTML=`<b>${escapeHTML(selectedMoment.title)}</b><br>⭐ ${selectedMoment.score}/100 · ${escapeHTML(selectedMoment.category)}<br>${fmt(selectedMoment.start)} → ${fmt(selectedMoment.start+selectedMoment.duration)} · <b>${Math.round(selectedMoment.duration)} detik</b><br><small>${escapeHTML(reasonFor(selectedMoment))}</small>`;$('#makeClipBtn').disabled=false;$('#captionCard').innerHTML=`<div class="caption-title">${escapeHTML(selectedMoment.title)} · ⭐ ${selectedMoment.score}/100</div><div class="caption-text">${escapeHTML(captionFor(selectedMoment))}</div><div class="hashtags">${hashtags(selectedMoment)}</div>`;renderStudioPreview(selectedMoment)}
 document.querySelectorAll('#momentFilters button').forEach(btn=>btn.onclick=()=>{activeFilter=btn.dataset.filter;document.querySelectorAll('#momentFilters button').forEach(b=>b.classList.toggle('active',b===btn));if(state.allMoments.length)renderResults()});
 $('#scanBtn').onclick=scanVideo;
 
-// Preview utama memakai elemen video native. Tidak ada canvas playback atau video sementara.
-previewVideo.addEventListener('loadedmetadata',()=>{
-  if(selectedMoment){try{previewVideo.currentTime=selectedMoment.start}catch{}}
-});
+let previewRAF=null, previewVideoEl=null, previewPlaying=false;
+function stopRenderedPreview(){
+  if(previewRAF)cancelAnimationFrame(previewRAF);previewRAF=null;previewPlaying=false;
+  if(previewVideoEl){try{previewVideoEl.pause();}catch{};try{previewVideoEl.currentTime=0;}catch{};previewVideoEl=null;}
+}
+async function startRenderedMomentPreview(m,canvasId){
+  const canvas=document.getElementById(canvasId);if(!canvas)return;
+  const ctx=canvas.getContext('2d',{alpha:false,desynchronized:true});
+  const v=document.createElement('video');v.src=sourceURL;v.muted=false;v.volume=1;v.playsInline=true;v.preload='auto';
+  await new Promise((res,rej)=>{v.onloadedmetadata=res;v.onerror=rej});
+  try{facecamRegion=await detectFacecamRegion(v)}catch{facecamRegion=null}
+  await seek(v,m.start);
+  previewVideoEl=v;
+  previewPlaying=false;
+  const end=Math.min(v.duration,m.start+m.duration);
+  const loop=()=>{
+    if(!previewPlaying)return;
+    drawVertical(ctx,v,canvas.width,canvas.height);
+    if(v.currentTime>=end-.04){v.pause();v.currentTime=m.start;previewPlaying=false;$('#studioPlay').textContent='▶ Play';return;}
+    previewRAF=requestAnimationFrame(loop);
+  };
+  drawVertical(ctx,v,canvas.width,canvas.height);
+  $('#studioPlay').onclick=async()=>{
+    try{
+      if(v.paused){
+        if(v.currentTime<m.start || v.currentTime>=end-.04)await seek(v,m.start);
+        await v.play();previewPlaying=true;$('#studioPlay').textContent='❚❚ Pause';loop();
+      }else{
+        v.pause();previewPlaying=false;if(previewRAF)cancelAnimationFrame(previewRAF);previewRAF=null;$('#studioPlay').textContent='▶ Play';
+      }
+    }catch(e){toast('Preview tidak dapat diputar: '+(e.message||'browser menolak playback.'));}
+  };
+}
+function renderStudioPreview(m){
+  stopRenderedPreview();
+  const box=document.querySelector('.preview-box');
+  box.innerHTML='<canvas id="studioCanvas" width="540" height="960" aria-label="Preview klip 9:16"></canvas><div class="preview-overlay" id="previewOverlay"></div><button class="studio-play" id="studioPlay" type="button">▶ Play</button>';
+  $('#previewOverlay').textContent=`${m.title} · ⭐ ${m.score}/100 · ${fmt(m.start)} · ${Math.round(m.duration)} detik · 9:16`;
+  startRenderedMomentPreview(m,'studioCanvas').catch(()=>toast('Preview gagal dimuat.'));
+}
 
+let facecamRegion=null;
+function skinScore(ctx,x,y,w,h){const d=ctx.getImageData(x,y,w,h).data;let hit=0,total=d.length/4;for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2];const skin=r>80&&g>35&&b>20&&r>g*1.15&&g>b*1.05&&(r-g)>15; if(skin)hit++;}return hit/total}
+async function detectFacecamRegion(v){
+  const c=document.createElement('canvas'),x=c.getContext('2d',{willReadFrequently:true});c.width=640;c.height=360;await seek(v,Math.min(1,Math.max(0,v.duration-.1)));x.drawImage(v,0,0,c.width,c.height);
+  const regions=[{name:'tl',x:0,y:0,w:.38,h:.42},{name:'tr',x:.62,y:0,w:.38,h:.42},{name:'bl',x:0,y:.58,w:.38,h:.42},{name:'br',x:.62,y:.58,w:.38,h:.42}];let best=null;
+  for(const r of regions){const score=skinScore(x,Math.round(r.x*c.width),Math.round(r.y*c.height),Math.round(r.w*c.width),Math.round(r.h*c.height));if(!best||score>best.score)best={...r,score}}
+  // Heuristic only: it is deliberately conservative so ordinary gameplay is not duplicated as a fake facecam.
+  return best&&best.score>.045?best:null;
+}
+function drawVertical(ctx,v,w,h){
+  ctx.fillStyle='#05070b';ctx.fillRect(0,0,w,h);
+  const vw=v.videoWidth||16,vh=v.videoHeight||9;
+  const topH=Math.round(h*.70),bottomH=h-topH;
+  const topPad=8,sidePad=8;
+  // Gameplay dibuat memenuhi bagian atas 9:16. Jika facecam terdeteksi di sudut bawah sumber,
+  // bagian tersebut dikeluarkan dari crop gameplay agar tidak muncul dua kali.
+  let gx=0,gy=0,gw=vw,gh=vh;
+  if(facecamRegion && facecamRegion.y>.45){
+    const cropBottom=Math.min(vh,facecamRegion.y*vh+facecamRegion.h*vh*.15);
+    gh=Math.max(vh*.55,cropBottom); // sisakan gameplay, kurangi area facecam bawah
+  }
+  const scale=Math.max((w-sidePad*2)/gw,(topH-topPad*2)/gh);
+  const dw=gw*scale,dh=gh*scale;
+  const sx=(dw>w-sidePad*2)?(dw-(w-sidePad*2))/2/scale:0;
+  const sy=0;
+  ctx.drawImage(v,gx+sx,gy+sy,gw-(sx*2),gh,sidePad,topPad,w-sidePad*2,topH-topPad*2);
+
+  if(facecamRegion){
+    const fx=facecamRegion.x*vw,fy=facecamRegion.y*vh,fw=facecamRegion.w*vw,fh=facecamRegion.h*vh;
+    const targetW=w-sidePad*2,targetH=bottomH-12;
+    const scaleF=Math.max(targetW/fw,targetH/fh);const sw=targetW/scaleF,sh=targetH/scaleF;
+    const centerX=fx+fw/2,centerY=fy+fh/2;
+    const cropX=clamp(centerX-sw/2,0,vw-sw),cropY=clamp(centerY-sh/2,0,vh-sh);
+    ctx.drawImage(v,cropX,cropY,sw,sh,sidePad,topH+6,targetW,targetH);
+  }else{
+    // Fallback jika facecam tidak terdeteksi: tampilkan source penuh pada area bawah, tanpa klaim facecam.
+    const scaleF=Math.max((w-sidePad*2)/vw,(bottomH-12)/vh);const dwF=vw*scaleF,dhF=vh*scaleF;
+    ctx.drawImage(v,(dwF-(w-sidePad*2))/2/scaleF,Math.max(0,(dhF-(bottomH-12))/2/scaleF),vw,Math.min(vh,(bottomH-12)/scaleF),sidePad,topH+6,w-sidePad*2,bottomH-12);
+  }
+}
+
+async function makeClip(){
+  if(!selectedMoment||!sourceURL)return;
+  const button=$('#makeClipBtn');button.disabled=true;
+  const res=($('#resolutionSelect')?.value||'720x1280').split('x').map(Number);const outW=res[0],outH=res[1];
+  $('#exportStatus').textContent=`Menyiapkan ${outW}×${outH}...`;
+  if(generatedURL)URL.revokeObjectURL(generatedURL);
+  let rec=null,drawRAF=null,ended=false;
+  try{
+    const v=document.createElement('video');v.src=sourceURL;v.playsInline=true;v.preload='auto';v.muted=false;v.volume=1;
+    await new Promise((resolve,reject)=>{v.onloadedmetadata=resolve;v.onerror=reject});
+    try{facecamRegion=await detectFacecamRegion(v)}catch{facecamRegion=null}
+    const canvas=document.createElement('canvas');canvas.width=outW;canvas.height=outH;
+    const ctx=canvas.getContext('2d',{alpha:false,desynchronized:true});if(!ctx)throw new Error('Canvas renderer tidak tersedia.');
+    const stream=canvas.captureStream(30);
+    let audioTracks=[];
+    // Prefer the browser's native media capture: it carries the original creator + game mix unchanged.
+    if(typeof v.captureStream==='function'){
+      try{audioTracks=v.captureStream().getAudioTracks()}catch{}
+    }
+    if(audioTracks.length){audioTracks.forEach(t=>stream.addTrack(t));}
+    else{
+      // Fallback for browsers that do not expose media-element capture audio.
+      const ac=new (window.AudioContext||window.webkitAudioContext)();
+      const src=ac.createMediaElementSource(v);const dest=ac.createMediaStreamDestination();src.connect(dest);dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+      if(ac.state==='suspended')await ac.resume();
+      v.__aiclipAC=ac;
+    }
+    const mime=MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')?'video/webm;codecs=vp9,opus':(MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')?'video/webm;codecs=vp8,opus':'video/webm');
+    rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:6_000_000,audioBitsPerSecond:192_000});
+    const chunks=[];rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+    const stopped=new Promise((resolve,reject)=>{rec.onstop=resolve;rec.onerror=e=>reject(e.error||new Error('MediaRecorder error'))});
+    const start=clamp(selectedMoment.start,0,Math.max(0,v.duration-.05));
+    const end=Math.min(v.duration,start+Math.min(120,Math.max(.5,selectedMoment.duration||selectedMoment.sourceDuration||30)));const total=Math.max(.1,end-start);
+    await seek(v,start);drawVertical(ctx,v,outW,outH);
+    rec.start(1000);
+    await v.play();
+    const render=()=>{
+      if(ended)return;
+      drawVertical(ctx,v,outW,outH);
+      const pct=clamp((v.currentTime-start)/total,0,1);$('#exportStatus').textContent=`Membuat ${outW}×${outH}... ${Math.round(pct*100)}%`;
+      if(v.currentTime>=end-.04){stop();return;}
+      drawRAF=requestAnimationFrame(render);
+    };
+    const stop=()=>{if(ended)return;ended=true;if(drawRAF)cancelAnimationFrame(drawRAF);drawRAF=null;try{v.pause()}catch{};if(rec&&rec.state!=='inactive')rec.stop()};
+    render();
+    const safety=Math.max(30000,(total+30)*1000);
+    await Promise.race([stopped,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Export timeout — browser terlalu lambat merender video.')),safety))]);
+    const blob=new Blob(chunks,{type:mime.split(';')[0]});generatedURL=URL.createObjectURL(blob);
+    const filename=`AI-CLIP-${(selectedMoment.title||'clip').replace(/[^a-z0-9]+/gi,'-').toLowerCase()}-${outW}x${outH}.webm`;
+    const a=$('#downloadBtn');a.href=generatedURL;a.download=filename;a.classList.remove('hidden','disabled');a.setAttribute('aria-disabled','false');
+    $('#downloadNote').textContent=`Klip ${outW}×${outH} siap diunduh.`;$('#exportStatus').textContent=`Klip selesai — ${outW}×${outH} 9:16 + audio asli.`;
+    // Trigger only after a complete Blob exists; keep manual link visible as fallback.
+    const link=document.createElement('a');link.href=generatedURL;link.download=filename;document.body.appendChild(link);link.click();link.remove();
+    toast('Klip selesai dan siap di-download.');
+    try{if(v.__aiclipAC)await v.__aiclipAC.close()}catch{}
+  }catch(e){
+    console.error(e);if(rec&&rec.state!=='inactive')try{rec.stop()}catch{};
+    $('#exportStatus').textContent='Export gagal: '+(e.message||'browser tidak mendukung MediaRecorder.');toast('Export gagal.');
+  }finally{button.disabled=false;if(drawRAF)cancelAnimationFrame(drawRAF);}
+}
 $('#makeClipBtn').onclick=makeClip;
