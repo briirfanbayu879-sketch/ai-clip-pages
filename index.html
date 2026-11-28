@@ -6,6 +6,9 @@
   <meta name="theme-color" content="#0b1020">
   <meta name="description" content="AI-CLIP — pemilih momen dan pemotong video yang berjalan langsung di browser.">
   <title>AI-CLIP — Browser Video Clipper</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bebas+Neue&family=Montserrat:wght@400;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -19,7 +22,7 @@
       <div>
         <p class="eyebrow">BROWSER-BASED VIDEO WORKSPACE</p>
         <h1>Temukan momen terbaik.<br><span>Jadikan klip.</span></h1>
-        <p class="hero-copy">Pilih video dari perangkat, transkripsikan audio dengan Whisper di browser, temukan bagian menarik, lalu ekspor klip.</p>
+        <p class="hero-copy">Pilih video, gabungkan analisis audio Whisper dan petunjuk ekspresi wajah, lalu biarkan AI memilih titik potong. Tentukan durasi klip dan gaya subtitle.</p>
       </div>
       <div class="hero-chip"><span>PRIVATE BY DESIGN</span><strong>File video tetap di perangkatmu</strong></div>
     </section>
@@ -60,7 +63,7 @@
           <div><p class="eyebrow">03 / AI ANALYSIS</p><h2>Analisis & transkripsi</h2></div>
           <span class="ai-badge">WHISPER TINY</span>
         </div>
-        <p class="muted body-copy">Model Whisper diunduh satu kali dari Hugging Face lalu disimpan di cache browser. Analisis memutar video dan dapat berhenti sementara ketika model memproses potongan audio.</p>
+        <p class="muted body-copy">Whisper membaca audio dan MediaPipe memeriksa sampel frame untuk mencari petunjuk ekspresi wajah. Hasil keduanya digabung untuk memberi peringkat kandidat momen. Model diunduh saat pertama kali dipakai dan disimpan di cache browser.</p>
         <div class="field-row">
           <label for="language">Bahasa audio</label>
           <select id="language">
@@ -69,7 +72,17 @@
             <option value="auto">Deteksi otomatis</option>
           </select>
         </div>
-        <button id="analyzeBtn" class="btn btn-primary" disabled>Mulai transkripsi & cari momen</button>
+        <div class="field-row">
+          <label for="scanMode">Mode pencarian momen</label>
+          <select id="scanMode">
+            <option value="quick" selected>Quick Scan — 8 detik tiap 60 detik (lebih cepat)</option>
+            <option value="balanced">Balanced Scan — 12 detik tiap 30 detik</option>
+            <option value="full">Full Scan — periksa seluruh audio (paling lama)</option>
+          </select>
+        </div>
+        <label class="check-option visual-toggle"><input id="visualAnalysis" type="checkbox" checked> Sertakan analisis visual wajah (lebih lengkap, proses tambahan)</label>
+        <p class="muted small">Analisis visual mengambil sampel frame berkala (maksimal 240 frame). Petunjuk seperti senyum, mulut terbuka, dan mata melebar bukan bukti pasti seseorang sedang tertawa atau terkejut.</p>
+        <button id="analyzeBtn" class="btn btn-primary" disabled>Analisis audio + visual dan cari momen</button>
         <div class="progress-wrap hidden" id="progressWrap">
           <div class="progress-track"><div id="progressBar"></div></div>
           <div class="progress-meta"><span id="progressText">Menyiapkan model…</span><span id="progressPercent">0%</span></div>
@@ -89,7 +102,11 @@
         <div><p class="eyebrow">04 / MOMENTS</p><h2>Momen yang ditemukan</h2></div>
         <span id="momentCount" class="count-pill">0 momen</span>
       </div>
-      <p class="muted body-copy">Saran momen dibuat dari isi transkrip dan kata/frasa pemicu. Skor adalah peringkat heuristik, bukan penilaian emosi atau pemahaman video yang sempurna.</p>
+      <p class="muted body-copy">Sistem menggabungkan petunjuk dari transkrip dan ekspresi wajah yang terdeteksi. Skor adalah peringkat kandidat, bukan jaminan momen tersebut lucu atau menarik.</p>
+      <div class="moment-toolbar">
+        <div class="field-row duration-default"><label for="clipDuration">Durasi klip default</label><select id="clipDuration"><option value="15">15 detik</option><option value="30" selected>30 detik</option><option value="60">1 menit</option></select></div>
+        <button id="addAllMomentsBtn" class="btn btn-secondary" disabled>Masukkan momen terbaik ke daftar</button>
+      </div>
       <div id="momentsList" class="empty-list">Belum ada momen. Jalankan analisis atau tempel transkrip.</div>
     </section>
 
@@ -106,23 +123,23 @@
         <div><p class="eyebrow">06 / EXPORT</p><h2>Daftar klip</h2></div>
         <span id="queueCount" class="count-pill">0 klip</span>
       </div>
-      <div class="manual-clip-form">
-        <div class="field-row"><label for="manualStart">Mulai (detik)</label><input id="manualStart" type="number" min="0" step="0.1" value="0"></div>
-        <div class="field-row"><label for="manualEnd">Selesai (detik)</label><input id="manualEnd" type="number" min="0" step="0.1" value="15"></div>
-        <div class="field-row title-field"><label for="manualTitle">Nama klip</label><input id="manualTitle" type="text" value="Klip pilihan saya" maxlength="70"></div>
-        <button id="addManualBtn" class="btn btn-secondary" disabled>+ Tambah klip manual</button>
-      </div>
+      <p class="muted body-copy queue-explainer">Titik mulai dan akhir tidak perlu diisi. AI memilih titik momen, lalu rentang klip dibuat otomatis mengikuti durasi yang kamu pilih. Durasi tiap klip masih bisa diubah di baris daftar.</p>
       <div class="export-options">
         <div class="field-row"><label for="aspect">Rasio ekspor</label><select id="aspect"><option value="vertical" selected>Vertikal 9:16</option><option value="original">Ikuti rasio asli</option></select></div>
-        <label class="check-option"><input id="burnCaption" type="checkbox" checked> Sisipkan teks transkrip sebagai subtitle</label>
+        <label class="check-option"><input id="burnCaption" type="checkbox" checked> Sisipkan subtitle otomatis</label>
+        <div class="field-row"><label for="captionFont">Jenis font</label><select id="captionFont"><option value="Poppins" selected>Poppins</option><option value="Montserrat">Montserrat</option><option value="Anton">Anton</option><option value="Bebas Neue">Bebas Neue</option><option value="Arial">Arial</option><option value="Georgia">Georgia</option></select></div>
+        <div class="field-row"><label for="captionStyle">Gaya subtitle</label><select id="captionStyle"><option value="box" selected>Kotak gelap</option><option value="outline">Teks outline</option><option value="highlight">Kuning tegas</option><option value="clean">Minimal</option></select></div>
+        <div class="field-row"><label for="captionSize">Ukuran teks</label><select id="captionSize"><option value="small">Kecil</option><option value="medium" selected>Sedang</option><option value="large">Besar</option></select></div>
+        <div class="field-row"><label for="captionColor">Warna teks</label><select id="captionColor"><option value="white" selected>Putih</option><option value="yellow">Kuning</option><option value="cyan">Biru muda</option></select></div>
       </div>
+      <p class="muted small label-purpose">Nama seperti “Momen Lucu” adalah label kategori agar klip mudah dikenali dan nama file unduhan rapi. Nama tersebut tidak mengubah isi video.</p>
       <div id="queueList" class="empty-list">Tambahkan momen ke daftar klip atau tentukan rentang waktu manual.</div>
       <div id="renderStatus" class="status-line" role="status"></div>
     </section>
 
     <section class="notice-panel">
       <strong>Batasan versi GitHub Pages</strong>
-      <p>Versi ini berjalan di browser, bukan server. Whisper Tiny harus diunduh saat pertama kali dipakai; pemrosesan video panjang membutuhkan waktu, memori, dan daya komputer. Ekspor menghasilkan WebM. Crop vertikal memakai crop tengah, bukan pelacakan wajah otomatis. Fitur ini tidak menjamin semua momen lucu atau menarik akan ditemukan.</p>
+      <p>Semua pemrosesan berjalan di browser. Whisper memeriksa audio sesuai mode scan, sementara MediaPipe Face Landmarker memeriksa maksimal 240 frame untuk petunjuk ekspresi wajah. Ini bukan pemahaman penuh atas adegan, objek, atau konteks komedi; ekspresi wajah hanya sinyal tambahan dan bisa keliru. Quick/Balanced dapat melewatkan bagian di antara sampel. Ekspor menghasilkan WebM; crop vertikal masih memakai crop tengah dan belum mengikuti wajah secara otomatis. Video panjang dapat membebani RAM dan prosesor perangkat.</p>
     </section>
 
     <footer class="footer">AI-CLIP · Browser-only build · Video tidak dikirim ke server aplikasi</footer>
