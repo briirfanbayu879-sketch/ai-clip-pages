@@ -90,15 +90,8 @@
             <label>Durasi klip</label>
             <div class="format-box"><b>AI Auto Duration</b><span>AI menentukan durasi berdasarkan momen, build-up, reaksi, dan punchline. Maksimal 2 menit.</span></div>
 
-            <label>Format & resolusi download</label>
-            <div class="format-box"><b>9:16 Vertical</b><span>Hasil selalu vertikal untuk Reels, TikTok, Shorts.</span></div>
-            <div class="resolution-row">
-              <select id="resolutionSelect" aria-label="Resolusi download">
-                <option value="540x960">540p · 540×960</option>
-                <option value="720x1280" selected>720p · 720×1280</option>
-                <option value="1080x1920">1080p · 1080×1920</option>
-              </select>
-            </div>
+            <label>Format</label>
+            <div class="format-box"><b>9:16 Vertical</b><span>Siap untuk Reels, TikTok, Shorts</span></div>
 
             <div class="selected-info" id="selectedInfo">Belum ada momen dipilih.</div>
             <label>Jenis momen yang dicari</label>
@@ -113,10 +106,10 @@
               <button data-filter="death">💀 Mati/Gagal</button>
             </div>
 
-            <button class="primary full" id="makeClipBtn" disabled>⬇ Buat & Download Klip</button>
+            <button class="primary full" id="makeClipBtn" disabled>✂ Buat & Rekam Klip</button>
             <div class="export-status" id="exportStatus"></div>
-            <a class="download disabled hidden" id="downloadBtn" aria-disabled="true">↓ Download Ulang Klip</a>
-            <div class="download-note" id="downloadNote">Klik tombol di atas untuk membuat klip 9:16 dan langsung mengunduhnya.</div>
+            <a class="download disabled" id="downloadBtn" aria-disabled="true">↓ Download Klip</a>
+            <div class="download-note" id="downloadNote">Buat klip terlebih dahulu. Tombol download akan aktif setelah export selesai.</div>
           </div>
         </div>
       </section>
