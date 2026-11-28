@@ -2,170 +2,125 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#070b16">
-  <meta name="description" content="AI-CLIP — AI video clipping workspace yang berjalan langsung di browser.">
-  <title>AI-CLIP — AI Video Clipper</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bebas+Neue&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&family=Montserrat:wght@400;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0b0f19">
+  <title>AI-CLIP — Smart Moment Scanner</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="app-bg"></div>
   <header class="topbar">
-    <a class="brand" href="#top" aria-label="AI-CLIP beranda">
-      <span class="brand-mark">✂</span>
-      <span class="brand-name">AI<span>-</span>CLIP</span>
-      <span class="brand-beta">BETA</span>
-    </a>
-    <nav class="topnav" aria-label="Navigasi">
-      <a class="active" href="#top">Workspace</a>
-      <a href="#moments">Momen AI</a>
-      <a href="#transcript">Transkrip</a>
-      <a href="#export">Klip</a>
-    </nav>
-    <div class="top-actions">
-      <span class="browser-status"><i></i> Local AI</span>
-      <button class="icon-btn" type="button" title="Pemrosesan berjalan di browser">◉</button>
-    </div>
+    <div class="brand"><span class="logo">AI</span><span>AI-CLIP</span></div>
+    <div class="status"><span class="dot"></span><span id="engineStatus">Browser engine siap</span></div>
   </header>
 
-  <main id="top" class="shell">
-    <section class="hero-v2">
-      <div class="hero-copy-wrap">
-        <div class="eyebrow neon">AI VIDEO WORKSPACE</div>
-        <h1>Potong video.<br><span>Temukan momen.</span><br>Siap jadi konten.</h1>
-        <p>Upload video, biarkan AI membaca percakapan dan mencari bagian paling menarik. Pilih durasi, gaya subtitle, lalu preview sebelum download.</p>
-        <div class="hero-actions">
-          <label class="btn btn-hero" for="videoFile">＋ Pilih video</label>
-          <a class="ghost-link" href="#moments">Lihat hasil momen ↓</a>
-        </div>
+  <main class="page">
+    <section class="hero">
+      <div>
+        <div class="eyebrow">SMART MOMENT SCAN</div>
+        <h1>Temukan momen terbaik<br><span>tanpa menunggu lama.</span></h1>
+        <p>Upload video, jalankan satu kali Smart Scan, lalu AI-CLIP langsung menampilkan kandidat terbaik lengkap dengan rating, preview, caption, dan hashtag.</p>
       </div>
-      <div class="hero-visual">
-        <div class="orb orb-one"></div>
-        <div class="orb orb-two"></div>
-        <div class="hero-card floating-card card-main">
-          <div class="fake-player"><div class="fake-play">▶</div><div class="fake-line"></div></div>
-          <div class="fake-card-bottom"><span>AI MOMENT SCORE</span><strong>94</strong></div>
-        </div>
-        <div class="hero-card floating-card card-score"><span>🔥 MOMEN LUCU</span><strong>94/100</strong></div>
-        <div class="hero-card floating-card card-caption"><span>SUBTITLE</span><strong>Auto sync ✓</strong></div>
+      <div class="hero-badge">
+        <b>1 MODE</b>
+        <small>Smart Scan otomatis</small>
       </div>
     </section>
 
-    <section class="quick-stats" aria-label="Ringkasan workspace">
-      <div class="stat-card"><span class="stat-icon">◉</span><div><small>STATUS</small><strong id="quickStatus">Siap menerima video</strong></div></div>
-      <div class="stat-card"><span class="stat-icon">◷</span><div><small>DURASI VIDEO</small><strong id="quickDuration">—</strong></div></div>
-      <div class="stat-card"><span class="stat-icon">✦</span><div><small>MOMEN AI</small><strong id="quickMoments">0 ditemukan</strong></div></div>
-      <div class="stat-card"><span class="stat-icon">▣</span><div><small>KLIP</small><strong id="quickClips">0 siap</strong></div></div>
+    <section class="upload-card" id="dropZone">
+      <input id="videoInput" type="file" accept="video/*" hidden>
+      <div class="upload-icon">↑</div>
+      <h2>Masukkan video</h2>
+      <p>Tarik video ke sini atau pilih file dari komputer.</p>
+      <button class="primary" id="chooseBtn">Pilih Video</button>
+      <div class="hint">Tidak ada batas durasi yang dipaksakan oleh aplikasi. Waktu scan mengikuti durasi video dan perangkat.</div>
     </section>
 
-    <section class="panel upload-panel modern-panel">
-      <div class="section-heading">
-        <div><p class="eyebrow">01 / INPUT</p><h2>Masukkan video</h2><p class="section-sub">Video tetap di perangkatmu. Tidak diunggah ke GitHub.</p></div>
-        <span class="step-pill">MP4 · MOV · WEBM · MKV · AVI</span>
+    <section class="workspace hidden" id="workspace">
+      <div class="video-meta">
+        <div>
+          <div class="eyebrow">VIDEO TERPILIH</div>
+          <h2 id="fileName">—</h2>
+          <div class="meta-row"><span id="durationLabel">00:00</span><span id="sizeLabel">—</span><span id="resolutionLabel">—</span></div>
+        </div>
+        <button class="secondary" id="changeVideoBtn">Ganti Video</button>
       </div>
-      <label class="dropzone modern-dropzone" id="dropzone" for="videoFile">
-        <input id="videoFile" type="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v">
-        <span class="upload-icon big">↑</span>
-        <strong>Tarik video ke sini</strong>
-        <span class="drop-or">atau</span>
-        <span class="btn btn-secondary browse-btn">Pilih dari perangkat</span>
-        <span class="muted">Video diproses lokal di browser • Tidak dikirim ke server</span>
-      </label>
-      <div id="fileInfo" class="file-info hidden"></div>
-    </section>
 
-    <section class="workspace-grid modern-workspace">
-      <div class="panel preview-panel modern-panel">
-        <div class="section-heading compact">
-          <div><p class="eyebrow">02 / PREVIEW</p><h2>Video sumber</h2></div>
-          <span id="videoState" class="state-pill">Belum ada video</span>
+      <div class="scan-card">
+        <div class="scan-head">
+          <div>
+            <div class="eyebrow">AI SMART SCAN</div>
+            <h2 id="scanTitle">Siap mencari momen</h2>
+          </div>
+          <div class="scan-percent" id="scanPercent">0%</div>
         </div>
-        <div class="video-stage modern-stage">
-          <video id="player" controls playsinline preload="metadata"></video>
-          <div id="emptyPreview" class="empty-preview"><span class="preview-icon">▶</span><p>Preview video muncul di sini</p><small>Upload video untuk mulai</small></div>
-        </div>
-        <div class="metadata-row modern-metadata" id="metadata">
-          <div><span>Durasi</span><strong>—</strong></div>
-          <div><span>Resolusi</span><strong>—</strong></div>
-          <div><span>Ukuran file</span><strong>—</strong></div>
+        <div class="progress"><div id="progressBar"></div></div>
+        <div class="scan-line">
+          <span id="scanMessage">Klik mulai untuk memindai video.</span>
+          <button class="primary" id="scanBtn">🔍 Mulai Smart Scan</button>
         </div>
       </div>
 
-      <div class="panel analysis-panel modern-panel">
-        <div class="section-heading compact">
-          <div><p class="eyebrow">03 / AI ANALYSIS</p><h2>Otak AI-CLIP</h2></div>
-          <span class="ai-badge glow">WHISPER AI</span>
+      <section id="resultsSection" class="results hidden">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">HASIL LANGSUNG</div>
+            <h2>Momen terbaik ditemukan</h2>
+            <p id="resultSummary">—</p>
+          </div>
+          <div class="result-count" id="resultCount">0 momen</div>
         </div>
-        <div class="ai-feature-list">
-          <div><span>01</span><strong>Transkripsi</strong><small>Ubah ucapan menjadi teks bertimestamp.</small></div>
-          <div><span>02</span><strong>Moment scoring</strong><small>Cari hook, lucu, reaksi, kejutan, dan bagian menarik.</small></div>
-          <div><span>03</span><strong>Clip framing</strong><small>Tentukan titik klip otomatis sesuai durasi.</small></div>
+
+        <div class="top-result" id="topResult"></div>
+        <div class="moment-grid" id="momentGrid"></div>
+      </section>
+
+      <section class="studio">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">CLIP STUDIO</div>
+            <h2>Preview & buat klip</h2>
+          </div>
         </div>
-        <div class="analysis-controls">
-          <div class="field-row"><label for="language">Bahasa audio</label><select id="language"><option value="indonesian" selected>Indonesia</option><option value="english">English</option><option value="auto">Deteksi otomatis</option></select></div>
-          <div class="field-row"><label for="scanMode">Mode pencarian momen</label><select id="scanMode"><option value="quick" selected>Smart Scan — cepat</option><option value="balanced">Balanced Scan — seimbang</option><option value="full">Full Scan — paling lengkap</option></select></div>
+        <div class="studio-grid">
+          <div class="preview-box">
+            <video id="previewVideo" controls playsinline></video>
+            <div class="preview-overlay" id="previewOverlay">Pilih momen untuk preview</div>
+          </div>
+          <div class="controls">
+            <label>Durasi klip</label>
+            <div class="segmented" id="durationChoices">
+              <button data-duration="15">15 detik</button>
+              <button data-duration="30" class="active">30 detik</button>
+              <button data-duration="60">60 detik</button>
+            </div>
+
+            <label>Format</label>
+            <div class="format-box"><b>9:16 Vertical</b><span>Siap untuk Reels, TikTok, Shorts</span></div>
+
+            <div class="selected-info" id="selectedInfo">Belum ada momen dipilih.</div>
+
+            <button class="primary full" id="makeClipBtn" disabled>✂ Buat & Rekam Klip</button>
+            <div class="export-status" id="exportStatus"></div>
+            <a class="download hidden" id="downloadBtn">↓ Download Klip</a>
+          </div>
         </div>
-        <label class="check-option visual-toggle"><input id="visualAnalysis" type="checkbox" checked> Gunakan petunjuk visual untuk kandidat terbaik</label>
-        <p class="muted small helper">Full Scan lebih teliti tetapi dapat membutuhkan waktu lebih lama pada video panjang.</p>
-        <button id="analyzeBtn" class="btn btn-primary analyze-cta" disabled><span>✦</span> Analisis video & cari momen</button>
-        <div class="progress-wrap hidden" id="progressWrap">
-          <div class="progress-track"><div id="progressBar"></div></div>
-          <div class="progress-meta"><span id="progressText">Menyiapkan model…</span><span id="progressPercent">0%</span></div>
+      </section>
+
+      <section class="caption-section">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">SOCIAL READY</div>
+            <h2>Caption & hashtag otomatis</h2>
+          </div>
         </div>
-        <p id="analysisStatus" class="status-line" role="status">Pilih video terlebih dahulu.</p>
-        <details class="manual-transcript"><summary>＋ Analisis dari transkrip sendiri</summary><p class="muted small">Tempel teks jika kamu sudah punya transkrip.</p><textarea id="manualTranscript" rows="5" placeholder="Contoh: Hahaha, aku tidak menyangka hasilnya begini!"></textarea><button id="analyzeTextBtn" class="btn btn-secondary">Analisis teks</button></details>
-      </div>
+        <div class="caption-card" id="captionCard">
+          <div class="caption-empty">Pilih momen untuk melihat caption.</div>
+        </div>
+      </section>
     </section>
-
-    <section id="moments" class="panel moments-panel modern-panel">
-      <div class="section-heading">
-        <div><p class="eyebrow">04 / AI MOMENTS</p><h2>Momen terbaik</h2><p class="section-sub">Semakin tinggi skor, semakin kuat kandidat untuk dijadikan klip.</p></div>
-        <span id="momentCount" class="count-pill">0 momen</span>
-      </div>
-      <div class="moment-toolbar modern-toolbar">
-        <div class="field-row duration-default"><label for="clipDuration">Durasi klip default</label><select id="clipDuration"><option value="15">15 detik</option><option value="30" selected>30 detik</option><option value="60">1 menit</option></select></div>
-        <button id="addAllMomentsBtn" class="btn btn-secondary" disabled>＋ Masukkan momen terbaik</button>
-      </div>
-      <div id="momentsList" class="empty-list">Belum ada momen. Jalankan analisis untuk mencari momen terbaik.</div>
-    </section>
-
-    <section id="transcript" class="panel transcript-panel modern-panel">
-      <div class="section-heading">
-        <div><p class="eyebrow">05 / TRANSCRIPT</p><h2>Transkrip audio</h2><p class="section-sub">Teks dan waktu ucapan dari hasil Whisper.</p></div>
-        <button id="copyTranscriptBtn" class="btn btn-small btn-secondary" disabled>Salin teks</button>
-      </div>
-      <div id="transcriptList" class="transcript-list muted">Transkrip akan tampil setelah analisis selesai.</div>
-    </section>
-
-    <section id="export" class="panel queue-panel modern-panel export-panel">
-      <div class="section-heading">
-        <div><p class="eyebrow">06 / EXPORT</p><h2>Studio klip</h2><p class="section-sub">Preview hasil terlebih dahulu, lalu download klip yang kamu suka.</p></div>
-        <span id="queueCount" class="count-pill">0 klip</span>
-      </div>
-      <div class="export-options modern-export">
-        <div class="field-row"><label for="aspect">Rasio ekspor</label><select id="aspect"><option value="vertical" selected>Vertikal 9:16</option><option value="gaming">Gaming 9:16 — game + pemain</option><option value="original">Ikuti rasio asli</option></select></div>
-        <label class="check-option"><input id="burnCaption" type="checkbox" checked> Subtitle otomatis</label>
-        <div class="field-row"><label for="captionFont">Jenis font</label><select id="captionFont"><option value="Poppins" selected>Poppins</option><option value="Montserrat">Montserrat</option><option value="Anton">Anton</option><option value="Bebas Neue">Bebas Neue</option><option value="Arial">Arial</option><option value="Georgia">Georgia</option></select></div>
-        <div class="field-row"><label for="captionStyle">Gaya subtitle</label><select id="captionStyle"><option value="box" selected>Kotak gelap</option><option value="outline">Teks outline</option><option value="highlight">Kuning tegas</option><option value="clean">Minimal</option></select></div>
-        <div class="field-row"><label for="captionSize">Ukuran teks</label><select id="captionSize"><option value="small">Kecil</option><option value="medium" selected>Sedang</option><option value="large">Besar</option></select></div>
-        <div class="field-row"><label for="captionColor">Warna teks</label><select id="captionColor"><option value="white" selected>Putih</option><option value="yellow">Kuning</option><option value="cyan">Biru muda</option></select></div>
-      </div>
-      <div class="naming-tip"><span>✦</span><p><strong>Nama klip</strong> hanya label kategori, misalnya “Momen Lucu” atau “Hook”. Nama ini membantu mengatur hasil download dan tidak mengubah isi video.</p></div>
-      <div id="queueList" class="empty-list">Pilih momen terbaik. Setelah klip dibuat, preview dan tombol download akan muncul di sini.</div>
-      <div id="renderStatus" class="status-line" role="status"></div>
-    </section>
-
-    <section class="notice-panel modern-notice">
-      <div class="notice-icon">i</div>
-      <div><strong>Pemrosesan lokal di browser</strong><p>AI-CLIP versi GitHub Pages bekerja tanpa backend. Model AI dan video diproses di perangkatmu. Kecepatan sangat bergantung pada browser, RAM, CPU/GPU, durasi video, dan model yang digunakan.</p></div>
-    </section>
-
-    <footer class="footer">AI-CLIP • Browser AI Video Workspace • Private by design</footer>
   </main>
 
+  <div class="toast" id="toast"></div>
   <script src="app.js"></script>
 </body>
 </html>
