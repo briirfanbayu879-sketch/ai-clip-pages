@@ -33,3 +33,14 @@ button{cursor:pointer}
 .preview-box canvas{width:100%;height:100%;display:block;object-fit:contain;background:#05070b;cursor:pointer}
 
 .resolution-row{margin:-8px 0 16px}.resolution-row select{width:100%;box-sizing:border-box;background:#151c29;color:#e9eef7;border:1px solid var(--line);border-radius:10px;padding:11px 12px;font-size:12px;font-weight:800;outline:none}.resolution-row select:focus{border-color:rgba(124,92,255,.7)}
+
+/* v7: setiap kandidat menampilkan hasil framing 9:16, playback sendiri, caption, hashtag dan download. */
+.rendered-thumb{aspect-ratio:9/16;max-height:520px;display:grid;place-items:center;background:#05070b;position:relative;overflow:hidden}
+.moment-canvas{width:100%;height:100%;display:block;object-fit:contain;cursor:pointer}
+.play-badge{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:48px;height:48px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.7);border:1px solid rgba(255,255,255,.3);color:#fff;font-weight:900;pointer-events:none}
+.moment-card:hover .play-badge{background:rgba(124,92,255,.82)}
+.moment-reason{margin-top:8px!important;line-height:1.45!important}
+.card-caption{margin-top:10px;color:#dce3ef;font-size:12px;line-height:1.45;border-top:1px solid var(--line);padding-top:9px}
+.card-hashtags{margin-top:7px;color:#9fafff;font-size:11px;line-height:1.5;word-break:break-word}
+.download-card{color:#8af0b7!important;border-color:#275b42!important}
+@media(max-width:900px){.rendered-thumb{max-height:620px}}

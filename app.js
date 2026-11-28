@@ -187,9 +187,36 @@ function renderResults(){
   if(!m.length){$('#topResult').innerHTML='<div class="caption-empty" style="padding:30px">Belum menemukan kandidat yang cukup kuat.</div>';return}
   const top=m[0];$('#topResult').innerHTML=`<div class="top-inner"><div class="top-video"><canvas id="topCanvas" width="540" height="960"></canvas><div class="render-badge">9:16 · AI CUT</div></div><div class="top-info"><div class="score">${top.score}<small>/100</small></div><span class="tag">${escapeHTML(top.category)}</span><h3>${escapeHTML(top.title)}</h3><p>${escapeHTML(captionFor(top))}</p><p><b>${fmt(top.start)} → ${fmt(top.start+top.duration)}</b> · <b>${Math.round(top.duration)} detik</b></p><p class="reason"><b>Kenapa dipilih:</b> ${reasonFor(top)}</p><div class="mini-actions"><button class="primary" data-select-top>▶ Preview & Pilih</button><button class="secondary" data-top-clip>✂ Buat Klip</button></div></div></div>`;
   startRenderedMomentPreview(top,'topCanvas'); $('[data-select-top]').onclick=()=>selectMoment(top);$('[data-top-clip]').onclick=()=>{selectMoment(top);makeClip()};
-  $('#momentGrid').innerHTML=m.slice(1).map((x,i)=>`<article class="moment-card"><div class="thumb"><video muted playsinline preload="metadata" src="${sourceURL}#t=${x.start},${x.start+Math.min(x.duration,4)}"></video><div class="rating">⭐ ${x.score}</div></div><div class="moment-body"><h3>${escapeHTML(x.title)}</h3><p>${fmt(x.start)} · ${escapeHTML(x.category)}</p><div class="moment-actions"><button class="small-btn" data-i="${i}">▶ Preview</button><button class="small-btn" data-clip="${i}">✂ Buat Klip</button></div></div></article>`).join('');
-  $('#momentGrid').querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>selectMoment(m[+b.dataset.i+1]));$('#momentGrid').querySelectorAll('[data-clip]').forEach(b=>b.onclick=()=>{selectMoment(m[+b.dataset.clip+1]);makeClip()});selectMoment(top);
+  $('#momentGrid').innerHTML=m.slice(1).map((x,i)=>`<article class="moment-card" data-card-index="${i}"><div class="thumb rendered-thumb"><canvas class="moment-canvas" width=360 height=640></canvas><div class="rating">⭐ ${x.score}</div><div class="play-badge" data-play-card="${i}">▶</div></div><div class="moment-body"><h3>${escapeHTML(x.title)}</h3><p>${fmt(x.start)} → ${fmt(x.start+x.duration)} · ${Math.round(x.duration)} detik · 9:16</p><p class="moment-reason">${escapeHTML(reasonFor(x))}</p><div class="card-caption">${escapeHTML(captionFor(x))}</div><div class="card-hashtags">${escapeHTML(hashtags(x))}</div><div class="moment-actions"><button class="small-btn" data-i="${i}">▶ Play</button><button class="small-btn" data-stop="${i}">■ Stop</button><button class="small-btn download-card" data-clip="${i}">↓ Download</button></div></div></article>`).join('');
+  m.slice(1).forEach((x,i)=>setupCardPreview(x,i));
+  $('#momentGrid').querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>selectMoment(m[+b.dataset.i+1]));
+  $('#momentGrid').querySelectorAll('[data-stop]').forEach(b=>b.onclick=()=>stopCardPreview(+b.dataset.stop));
+  $('#momentGrid').querySelectorAll('[data-play-card]').forEach(b=>b.onclick=()=>toggleCardPreview(+b.dataset.playCard));
+  $('#momentGrid').querySelectorAll('[data-clip]').forEach(b=>b.onclick=()=>{selectMoment(m[+b.dataset.clip+1]);makeClip()});
+  selectMoment(top);
 }
+const cardPlayers = new Map();
+function setupCardPreview(m,index){
+  const card=document.querySelector(`[data-card-index="${index}"]`); if(!card)return;
+  const canvas=card.querySelector('.moment-canvas'); const ctx=canvas.getContext('2d',{alpha:false});
+  const v=document.createElement('video'); v.src=sourceURL; v.muted=true; v.playsInline=true; v.preload='auto';
+  v.addEventListener('loadedmetadata',async()=>{try{await seek(v,m.start);drawVertical(ctx,v,canvas.width,canvas.height);}catch{}});
+  cardPlayers.set(index,{v,canvas,ctx,playing:false,timer:null,m});
+}
+function toggleCardPreview(index){
+  const p=cardPlayers.get(index); if(!p)return;
+  if(p.playing){stopCardPreview(index);return;}
+  p.playing=true; const end=Math.min(p.v.duration,p.m.start+p.m.duration); p.v.currentTime=p.m.start;
+  p.v.play().catch(()=>{});
+  const loop=()=>{if(!p.playing)return;drawVertical(p.ctx,p.v,p.canvas.width,p.canvas.height);if(p.v.currentTime>=end-.06){p.v.currentTime=p.m.start;}p.timer=setTimeout(loop,33);};
+  loop();
+  const btn=document.querySelector(`[data-play-card="${index}"]`);if(btn)btn.textContent='❚❚';
+}
+function stopCardPreview(index){
+  const p=cardPlayers.get(index);if(!p)return;p.playing=false;if(p.timer)clearTimeout(p.timer);p.timer=null;p.v.pause();p.v.currentTime=p.m.start;try{drawVertical(p.ctx,p.v,p.canvas.width,p.canvas.height);}catch{}
+  const btn=document.querySelector(`[data-play-card="${index}"]`);if(btn)btn.textContent='▶';
+}
+
 function reasonFor(m){const s=m.signals||{};const parts=[];if(s.audioJump>.18)parts.push('lonjakan audio');if(s.event>.42)parts.push('indikasi kejadian mendadak');if(s.motion>.35)parts.push('aktivitas visual tinggi');if(s.reaction>.5)parts.push('reaksi/intensitas tinggi');if(s.visualJump>.15)parts.push('perubahan visual');if(s.build>.4)parts.push('ada build-up sebelum kejadian');return parts.length?parts.join(', ')+'.':'kombinasi sinyal visual dan audio paling kuat di sekitar timestamp ini.'}
 function selectMoment(m){selectedMoment={...m,duration:m.sourceDuration||m.duration};$('#previewOverlay').textContent=`${selectedMoment.title} · ⭐ ${selectedMoment.score}/100 · ${fmt(selectedMoment.start)} · ${Math.round(selectedMoment.duration)} detik · 9:16`;$('#selectedInfo').innerHTML=`<b>${escapeHTML(selectedMoment.title)}</b><br>⭐ ${selectedMoment.score}/100 · ${escapeHTML(selectedMoment.category)}<br>${fmt(selectedMoment.start)} → ${fmt(selectedMoment.start+selectedMoment.duration)} · <b>${Math.round(selectedMoment.duration)} detik</b><br><small>${escapeHTML(reasonFor(selectedMoment))}</small>`;$('#makeClipBtn').disabled=false;$('#captionCard').innerHTML=`<div class="caption-title">${escapeHTML(selectedMoment.title)} · ⭐ ${selectedMoment.score}/100</div><div class="caption-text">${escapeHTML(captionFor(selectedMoment))}</div><div class="hashtags">${hashtags(selectedMoment)}</div>`;renderStudioPreview(selectedMoment)}
 document.querySelectorAll('#momentFilters button').forEach(btn=>btn.onclick=()=>{activeFilter=btn.dataset.filter;document.querySelectorAll('#momentFilters button').forEach(b=>b.classList.toggle('active',b===btn));if(state.allMoments.length)renderResults()});
@@ -349,7 +376,8 @@ async function makeClip(){
       ended=true;
       recording=false;
       if(raf)cancelAnimationFrame(raf);
-      raf=null;
+      if(drawTimer)clearTimeout(drawTimer);
+      raf=null; drawTimer=null;
       if(frameCallback!=null && v.cancelVideoFrameCallback){
         try{v.cancelVideoFrameCallback(frameCallback)}catch{}
       }
@@ -366,26 +394,20 @@ async function makeClip(){
       if(v.currentTime>=end-.04)finishRecording();
     };
 
-    // Penting: recorder + recording flag dinyalakan SEBELUM frame callback didaftarkan.
-    // Versi sebelumnya mendaftarkan callback ketika recording=false sehingga callback
-    // pertama bisa berhenti menjadwalkan dirinya sendiri dan menghasilkan video patah/statis.
+    // Export memakai clock video + timer ringan. Ini lebih stabil untuk canvas capture
+    // daripada menggantung seluruh pipeline pada callback frame browser.
     recording=true;
     rec.start(1000);
     await v.play();
 
-    if('requestVideoFrameCallback' in v){
-      const onFrame=()=>{
-        draw();
-        if(recording&&!ended)frameCallback=v.requestVideoFrameCallback(onFrame);
-      };
-      frameCallback=v.requestVideoFrameCallback(onFrame);
-    }else{
-      const loop=()=>{
-        draw();
-        if(recording&&!ended)raf=requestAnimationFrame(loop);
-      };
-      raf=requestAnimationFrame(loop);
-    }
+    let lastDraw=0;
+    const renderLoop=()=>{
+      if(!recording||ended)return;
+      const now=performance.now();
+      if(now-lastDraw>=33){ lastDraw=now; draw(); }
+      if(recording&&!ended)drawTimer=setTimeout(renderLoop,10);
+    };
+    renderLoop();
 
     const safetyMs=Math.max(8000,(total+4)*1000);
     await Promise.race([
@@ -421,6 +443,7 @@ async function makeClip(){
   }finally{
     recording=false;
     if(raf)cancelAnimationFrame(raf);
+    if(drawTimer)clearTimeout(drawTimer);
     if(ac)try{await ac.close()}catch{}
     button.disabled=false;
   }
